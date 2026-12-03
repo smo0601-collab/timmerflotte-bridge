@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""
+Mock der Bridge-API, um die Weboberfläche ohne Hardware zu testen/anzupassen.
+
+    python3 tools/mock_server.py      ->  http://localhost:8000
+
+Liefert main/web/index.html aus und simuliert zwei Sensoren, Verlauf und ein Pairing
+(jeder Code außer "00000000000" klappt nach ca. 8 Sekunden).
+"""
+import json
+import math
+import random
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+INDEX = Path(__file__).resolve().parent.parent / "main" / "web" / "index.html"
+START = time.time()
+
+sensors = {
+    "1001": {"name": "Wohnzimmer", "base_t": 21.4, "base_h": 46.0, "battery": 92.5, "online": True},
+    "1002": {"name": "Bad", "base_t": 22.8, "base_h": 66.0, "battery": 18.0, "online": True},
+}
+pairing = {"state": "idle", "msg": "", "until": 0, "name": "", "ok": True}
+next_id = 0x1003
+auth = {"set": False}
+alerts = {"enabled": False, "host": "", "port": 465, "user": "", "pass_set": False, "from": "", "to": "",
+          "hum_high_on": True, "hum_high": 65, "hum_low_on": False, "hum_low": 35, "temp_high_on": False,
+          "temp_high": 28, "temp_low_on": False, "temp_low": 12, "delay_min": 30, "batt_on": True, "batt_low": 15,
+          "offline_on": True, "offline_h": 2, "repeat_h": 12, "clear_mail": True,
+          "status": "Noch keine Mail versendet."}
+
+
+def value(s, kind, t):
+    base = s["base_t"] if kind == "t" else s["base_h"]
+    amp = 1.2 if kind == "t" else 6.0
+    return round(base + amp * math.sin(t / 5400) + random.uniform(-0.1, 0.1), 2)
+
+
+def state():
+    global next_id
+    now = time.time()
+    if pairing["state"] == "running" and now > pairing["until"]:
+        if pairing["ok"]:
+            sid = f"{next_id:X}"
+            next_id += 1
+            sensors[sid] = {"name": pairing["name"], "base_t": 20.0, "base_h": 50.0, "battery": 100.0, "online": True}
+            pairing.update(state="ok", msg=f"„{pairing['name']}“ ist eingerichtet. Erste Messwerte folgen gleich.")
+        else:
+            pairing.update(state="failed", msg="Bluetooth-Verbindung fehlgeschlagen (CHIP Error 0x00000032: Timeout). "
+                                               "Code richtig? Sensor im Pairing-Modus?")
+    elif pairing["state"] == "running" and now > pairing["until"] - 4:
+        pairing["msg"] = "Verbunden – Sensor wird ins Thread-Netz aufgenommen …"
+    return {
+        "uptime_s": int(now - START) + 7200,
+        "thread": {"ready": True, "role": "leader", "name": "TimmerflotteESP", "channel": 15, "panid": "0x3A7C"},
+        "pairing": {"state": pairing["state"], "msg": pairing["msg"]},
+        "sensors": [
+            {"id": sid, "name": s["name"],
+             "temp": value(s, "t", now) if s["online"] else None,
+             "hum": value(s, "h", now) if s["online"] else None,
+             "battery": s["battery"], "age_s": random.randint(5, 200),
+             "status": "active" if s["online"] else "offline"}
+            for sid, s in sensors.items()
+        ],
+    }
+
+
+def history(sid, rng="day"):
+    s = sensors[sid]
+    now = time.time()
+    n, step = {"day": (288, 300), "week": (168, 3600), "month": (720, 3600), "year": (366, 86400)}.get(rng, (288, 300))
+    t, h = [], []
+    for i in range(n):
+        ts = now - (n - 1 - i) * step
+        gap = 100 < i < 106  # simulierte Funklücke
+        t.append(None if gap else value(s, "t", ts))
+        h.append(None if gap else value(s, "h", ts))
+    return {"interval_s": step, "start": int(now - n * step), "t": t, "h": h}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path == "/":
+            self.send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/api/state":
+            self.send(200, state())
+        elif url.path == "/api/alerts":
+            self.send(200, alerts)
+        elif url.path == "/api/export.csv":
+            rows = "\ufeffZeit;Temperatur (°C);Luftfeuchte (%)\r\n2026-12-03 18:00;21,40;48,20\r\n"
+            self.send(200, rows.encode(), "text/csv; charset=utf-8")
+        elif url.path == "/api/auth":
+            self.send(200, {"set": auth["set"]})
+        elif url.path == "/api/history":
+            q = parse_qs(url.query)
+            sid = q.get("node", [""])[0]
+            if sid in sensors:
+                self.send(200, history(sid, q.get("range", ["day"])[0]))
+            else:
+                self.send(404, {"ok": False, "error": "Sensor unbekannt"})
+        else:
+            self.send(404, {"ok": False, "error": "nicht gefunden"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        path = urlparse(self.path).path
+        if path == "/api/alerts":
+            if body.get("enabled") and not (body.get("host") and body.get("from") and body.get("to")):
+                return self.send(400, {"ok": False, "error": "Zum Aktivieren bitte Server, Absender und Empfänger ausfüllen."})
+            pw = body.pop("pass", "")
+            alerts.update(body)
+            alerts["pass_set"] = alerts["pass_set"] or bool(pw)
+            return self.send(200, {"ok": True})
+        if path == "/api/alerts/test":
+            alerts["status"] = "03.12. 19:58 – gesendet: Testmail der TIMMERFLOTTE-Bridge" if alerts["host"] else \
+                "03.12. 19:58 – FEHLER: Server, Absender und Empfänger müssen ausgefüllt sein."
+            return self.send(200, {"ok": True})
+        if path == "/api/password":
+            if len(body.get("password", "")) < 6 or not body.get("user"):
+                return self.send(400, {"ok": False, "error": "Benutzername ohne ':' und Passwort mit 6–64 Zeichen angeben."})
+            auth["set"] = True
+            return self.send(200, {"ok": True})
+        if path == "/api/pair":
+            code = "".join(c for c in body.get("code", "") if c.isalnum() or c in ":.-")
+            digits = "".join(c for c in code if c.isdigit())
+            if not (code.upper().startswith("MT:") or len(digits) in (11, 21)):
+                return self.send(400, {"ok": False, "error": "Ungültiger Code. Erwartet: 11-stelliger Zahlencode "
+                                                             "oder QR-Inhalt „MT:…“."})
+            if pairing["state"] == "running":
+                return self.send(400, {"ok": False, "error": "Es läuft bereits ein Pairing."})
+            pairing.update(state="running", msg="Suche Sensor per Bluetooth …", until=time.time() + 8,
+                           name=body.get("name") or f"Sensor {len(sensors) + 1}", ok=digits != "0" * 11)
+            return self.send(200, {"ok": True})
+        sid = body.get("node", "")
+        if sid not in sensors:
+            return self.send(404, {"ok": False, "error": "Sensor unbekannt"})
+        if path == "/api/rename":
+            sensors[sid]["name"] = body.get("name", sensors[sid]["name"])[:23]
+        elif path == "/api/remove":
+            del sensors[sid]
+        else:
+            return self.send(404, {"ok": False, "error": "nicht gefunden"})
+        self.send(200, {"ok": True})
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    print("Mock-Bridge: http://localhost:8000")
+    ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()

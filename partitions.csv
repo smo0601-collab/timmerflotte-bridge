@@ -1,0 +1,8 @@
+# Name,   Type, SubType, Offset,  Size, Flags
+# "history" = Langzeitverlauf (1 Jahr+). paa_cert MUSS die erste SPIFFS-Partition sein (der Trust-Store mountet die erste gefundene).
+nvs,        data, nvs,     ,      0x6000,
+phy_init,   data, phy,     ,      0x1000,
+factory,    app,  factory, ,      0x500000,
+paa_cert,   data, spiffs,  ,      256K,
+rcp_fw,     data, spiffs,  ,      600K,
+history,    data, 0x40,    ,      0x110000,

@@ -1,0 +1,36 @@
+menu "TIMMERFLOTTE Bridge"
+
+    config TF_WIFI_SSID
+        string "WLAN-SSID"
+        default ""
+        help
+            WLAN, in das sich die Bridge beim ersten Start einwählt.
+            Leer lassen, wenn du das WLAN lieber über die serielle Konsole setzt:
+            matter esp wifi connect <ssid> <passwort>
+
+    config TF_WIFI_PASSWORD
+        string "WLAN-Passwort"
+        default ""
+
+    config TF_SUB_MAX_INTERVAL
+        int "Maximales Subscription-Intervall (Sekunden)"
+        default 300
+        range 30 3600
+        help
+            Spätestens nach dieser Zeit meldet sich der Sensor, auch wenn sich
+            nichts geändert hat. Batteriegeräte dürfen den Wert nach oben verhandeln.
+
+    config TF_HISTORY_INTERVAL
+        int "Abstand der Verlaufspunkte (Sekunden)"
+        default 300
+        range 60 3600
+
+    config TF_RCP_RX_PIN
+        int "S3-Pin RX (verbunden mit H2 TX)"
+        default 17
+
+    config TF_RCP_TX_PIN
+        int "S3-Pin TX (verbunden mit H2 RX)"
+        default 18
+
+endmenu

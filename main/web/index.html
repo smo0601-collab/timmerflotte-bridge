@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raumklima · TIMMERFLOTTE</title>
+<style>
+  :root {
+    --bg: #f4f2ee; --card: #ffffff; --ink: #1d1d1b; --muted: #77746d; --line: #e4e0d8;
+    --accent: #0058a3; --accent-ink: #fff; --warm: #d9622b; --cool: #2f7fb8; --ok: #2e8b57;
+    --warn: #c98a00; --bad: #c0392b; --radius: 18px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --card: #201f1d; --ink: #f1efe9; --muted: #9b978e; --line: #34322e;
+            --accent: #4c9be8; --accent-ink: #0d1520; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+           padding: 22px 24px 8px; max-width: 1100px; margin: 0 auto; flex-wrap: wrap; }
+  h1 { font-size: 26px; margin: 0; letter-spacing: -.02em; }
+  h1 small { display: block; font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+          background: var(--card); border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  main { max-width: 1100px; margin: 0 auto; padding: 12px 24px 40px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; }
+  .sensor-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sensor-name { font-weight: 650; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .values { display: flex; align-items: flex-end; gap: 22px; margin: 14px 0 6px; }
+  .temp { font-size: 52px; font-weight: 300; line-height: 1; letter-spacing: -.03em; }
+  .temp sup { font-size: 20px; font-weight: 500; vertical-align: top; margin-left: 2px; }
+  .hum { font-size: 22px; font-weight: 500; padding-bottom: 4px; }
+  .hum small, .meta small { color: var(--muted); font-weight: 400; font-size: 12px; display: block; }
+  .comfort { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; margin-top: 4px;
+             background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); }
+  .meta { display: flex; justify-content: space-between; font-size: 13px; margin-top: 10px; color: var(--muted); }
+  .chart { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .chart-tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+  .chart-tabs button { font-size: 12px; padding: 3px 10px; }
+  .chart-tabs.range button { font-size: 11px; padding: 2px 8px; }
+  .chart-tabs button.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
+  svg.spark { width: 100%; height: 70px; display: block; overflow: visible; }
+  .chart-legend { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+  button { font: inherit; border: 1px solid var(--line); background: transparent; color: var(--ink);
+           border-radius: 999px; padding: 7px 14px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button.icon { padding: 4px 8px; border: none; color: var(--muted); font-size: 18px; line-height: 1; }
+  button:disabled { opacity: .5; cursor: default; }
+  .menu { position: relative; }
+  .menu-pop { position: absolute; right: 0; top: 28px; background: var(--card); border: 1px solid var(--line);
+              border-radius: 12px; padding: 6px; display: none; z-index: 5; min-width: 150px;
+              box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+  .menu-pop.open { display: block; }
+  .menu-pop button { display: block; width: 100%; text-align: left; border: none; border-radius: 8px; }
+  .menu-pop button:hover { background: var(--bg); }
+  .menu-pop .danger { color: var(--bad); }
+  .add { margin-top: 24px; }
+  .add h2 { font-size: 17px; margin: 0 0 4px; }
+  .add p { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+  .form { display: flex; gap: 10px; flex-wrap: wrap; }
+  input { font: inherit; padding: 9px 14px; border-radius: 12px; border: 1px solid var(--line);
+          background: var(--bg); color: var(--ink); min-width: 0; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  #code { flex: 2 1 240px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #pname { flex: 1 1 150px; }
+  .msg { margin-top: 12px; font-size: 14px; display: none; align-items: center; gap: 10px; }
+  .msg.show { display: flex; }
+  .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
+  .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent);
+             border-radius: 50%; animation: spin 0.9s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .empty { text-align: center; padding: 40px 20px; color: var(--muted); }
+  .empty b { color: var(--ink); display: block; font-size: 17px; margin-bottom: 6px; }
+  footer { text-align: center; font-size: 12px; color: var(--muted); padding: 10px 0 30px; }
+  .offline .temp, .offline .hum { opacity: .45; }
+  .auth { margin-top: 16px; }
+  .auth.warn { border-color: var(--warn); }
+  .auth h2 { font-size: 17px; margin: 0 0 4px; }
+  .auth p { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+  .auth input { flex: 1 1 160px; }
+  details.card > summary { cursor: pointer; font-weight: 650; font-size: 17px; list-style: none; }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary::after { content: "▾"; float: right; color: var(--muted); }
+  details.card[open] > summary::after { content: "▴"; }
+  .al-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 12px 0; }
+  .al-grid label, .rules label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .rules { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 18px; margin: 12px 0; }
+  .rules label { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); }
+  .rules input[type=number] { width: 78px; padding: 6px 10px; }
+  .al-hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+  .al-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .switch { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 12px; }
+  .linkbtn { border: none; padding: 0; color: var(--muted); text-decoration: underline; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Raumklima <small>TIMMERFLOTTE über ESP32 · ohne Hub</small></h1>
+  <span class="chip" id="threadChip"><span class="dot"></span><span>Thread …</span></span>
+</header>
+
+<main>
+  <div class="grid" id="grid"></div>
+
+  <section class="card add">
+    <h2>Sensor hinzufügen</h2>
+    <p>Batterien einlegen (der Sensor ist dann 15 Minuten im Pairing-Modus) und den Code aus der Anleitung eingeben –
+       entweder den 11-stelligen Zahlencode oder den Inhalt des QR-Codes (<code>MT:…</code>).
+       Ein Sensor, der schon mit DIRIGERA, Home Assistant o. Ä. verbunden war, muss vorher zurückgesetzt werden.</p>
+    <form class="form" id="pairForm" autocomplete="off">
+      <input id="code" placeholder="1234-567-8901 oder MT:Y.K90…" required>
+      <input id="pname" placeholder="Name, z. B. Bad" maxlength="23">
+      <button class="primary" id="pairBtn" type="submit">Verbinden</button>
+    </form>
+    <div class="msg" id="pairMsg"><span class="spinner"></span><span></span></div>
+  </section>
+  <details class="card add" id="alertsBox">
+    <summary>Benachrichtigungen per E-Mail <span id="alState" class="chip" style="margin-left:8px;font-weight:400">aus</span></summary>
+    <label class="switch"><input type="checkbox" id="al_enabled"> Benachrichtigungen aktiv</label>
+    <div class="al-grid">
+      <label>SMTP-Server<input id="al_host" placeholder="mail.gmx.net"></label>
+      <label>Port (SSL/TLS)<input id="al_port" type="number" value="465"></label>
+      <label>Benutzername<input id="al_user" placeholder="name@gmx.de" autocomplete="off"></label>
+      <label>Passwort<input id="al_pass" type="password" placeholder="" autocomplete="new-password"></label>
+      <label>Absender<input id="al_from" placeholder="name@gmx.de"></label>
+      <label>Empfänger (mehrere mit Komma)<input id="al_to" placeholder="ich@example.de"></label>
+    </div>
+    <p class="al-hint">Port 465 (SSL/TLS). Beispiele: GMX <code>mail.gmx.net</code>, web.de <code>smtp.web.de</code>
+      (dort vorher „POP3/IMAP-Zugriff“ erlauben), T-Online <code>securesmtp.t-online.de</code>, Gmail
+      <code>smtp.gmail.com</code> (nur mit App-Passwort). Outlook/Hotmail wird nicht unterstützt (nur Port 587).</p>
+    <div class="rules">
+      <label><input type="checkbox" id="al_hum_high_on"> Luftfeuchte über <input type="number" id="al_hum_high" step="1"> %</label>
+      <label><input type="checkbox" id="al_hum_low_on"> Luftfeuchte unter <input type="number" id="al_hum_low" step="1"> %</label>
+      <label><input type="checkbox" id="al_temp_high_on"> Temperatur über <input type="number" id="al_temp_high" step="0.5"> °C</label>
+      <label><input type="checkbox" id="al_temp_low_on"> Temperatur unter <input type="number" id="al_temp_low" step="0.5"> °C</label>
+      <label>… mindestens <input type="number" id="al_delay_min" step="5" min="0"> Minuten lang</label>
+      <label><input type="checkbox" id="al_batt_on"> Batterie unter <input type="number" id="al_batt_low" step="5"> %</label>
+      <label><input type="checkbox" id="al_offline_on"> Sensor stumm seit <input type="number" id="al_offline_h" step="0.5"> h</label>
+      <label>Erinnerung alle <input type="number" id="al_repeat_h" step="1" min="0"> h (0 = nie)</label>
+      <label><input type="checkbox" id="al_clear_mail"> Entwarnung senden, wenn vorbei</label>
+    </div>
+    <div class="al-row">
+      <button class="primary" id="alSave">Speichern</button>
+      <button id="alTest">Testmail senden</button>
+    </div>
+    <div class="msg show" id="alMsg"><span></span></div>
+  </details>
+
+  <section class="card auth" id="authBox" hidden>
+    <h2 id="authTitle">Zugang schützen</h2>
+    <p id="authText"></p>
+    <form class="form" id="authForm" autocomplete="off">
+      <input id="authUser" placeholder="Benutzername" value="admin" maxlength="32" required autocomplete="username">
+      <input id="authPass" type="password" placeholder="Passwort (mind. 6 Zeichen)" minlength="6" maxlength="64" required autocomplete="new-password">
+      <input id="authPass2" type="password" placeholder="Passwort wiederholen" minlength="6" maxlength="64" required autocomplete="new-password">
+      <button class="primary" type="submit">Speichern</button>
+    </form>
+    <div class="msg" id="authMsg"><span></span></div>
+  </section>
+</main>
+<footer><span id="footer">–</span> <button class="linkbtn" id="authToggle" hidden>Passwort ändern</button></footer>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const grid = $("#grid");
+const hist = {};          // "id|range" -> {t:[], h:[], interval_s, start}
+const chartMode = {};     // id -> "t" | "h"
+const chartRange = {};    // id -> "day" | "week" | "month" | "year"
+const RANGES = [["day", "24 h"], ["week", "Woche"], ["month", "Monat"], ["year", "Jahr"]];
+let lastPairState = "idle";
+
+async function api(path, body) {
+  const opt = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+
+const fmt = (v, d = 1) => v == null ? "–" : v.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+function ago(s) {
+  if (s == null) return "noch keine Daten";
+  if (s < 60) return "gerade eben";
+  if (s < 3600) return "vor " + Math.round(s / 60) + " min";
+  if (s < 86400) return "vor " + Math.round(s / 3600) + " h";
+  return "vor " + Math.round(s / 86400) + " Tagen";
+}
+
+function comfort(h) {
+  if (h == null) return null;
+  if (h < 35) return ["zu trocken", "var(--warn)"];
+  if (h <= 60) return ["angenehm", "var(--ok)"];
+  if (h <= 70) return ["eher feucht", "var(--warn)"];
+  return ["zu feucht – lüften", "var(--bad)"];
+}
+
+function battery(b) {
+  if (b == null) return "–";
+  const icon = b > 60 ? "▮▮▮" : b > 25 ? "▮▮▯" : "▮▯▯";
+  return icon + " " + Math.round(b) + " %";
+}
+
+const statusText = { active: ["ok", "verbunden"], connecting: ["warn", "verbinde …"], offline: ["bad", "nicht erreichbar"] };
+
+function fmtDate(sec, range) {
+  const d = new Date(sec * 1000);
+  if (range === "day") return d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  if (range === "year") return d.toLocaleDateString("de-DE", { month: "short", year: "2-digit" });
+  return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+}
+
+function sparkline(values, color, unit, intervalS, start, range, error) {
+  const pts = values.map((v, i) => [i, v]).filter(p => p[1] != null);
+  if (pts.length < 2) {
+    const why = error ? error : range === "day" ? "Verlauf erscheint nach den ersten Messungen"
+                              : "Noch keine Daten – Stundenwerte werden ab jetzt gesammelt";
+    return `<div class="chart-legend"><span>${why}</span></div>`;
+  }
+  const W = 300, H = 70, n = values.length - 1 || 1;
+  let min = Math.min(...pts.map(p => p[1])), max = Math.max(...pts.map(p => p[1]));
+  if (max - min < 1) { const m = (max + min) / 2; min = m - 0.5; max = m + 0.5; }
+  const x = i => (i / n) * W, y = v => H - 4 - ((v - min) / (max - min)) * (H - 8);
+  let d = "", prev = false;
+  values.forEach((v, i) => {
+    if (v == null) { prev = false; return; }
+    d += (prev ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1);
+    prev = true;
+  });
+  const last = pts[pts.length - 1];
+  const hours = Math.round(values.length * intervalS / 3600);
+  const span = start ? `${fmtDate(start, range)} – ${fmtDate(start + values.length * intervalS, range)}`
+                     : (hours > 0 ? "letzte " + hours + " h" : "seit Start");
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <path d="${d}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"
+            stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${x(last[0])}" cy="${y(last[1])}" r="3" fill="${color}"/>
+    </svg>
+    <div class="chart-legend"><span>${span}</span>
+      <span>min ${fmt(Math.min(...pts.map(p => p[1])))} ${unit} · max ${fmt(Math.max(...pts.map(p => p[1])))} ${unit}</span></div>`;
+}
+
+function chartHtml(id) {
+  const range = chartRange[id] || "day";
+  const h = hist[id + "|" + range];
+  const mode = chartMode[id] || "t";
+  const body = h ? (mode === "t" ? sparkline(h.t, "var(--warm)", "°C", h.interval_s, h.start, range, h.error)
+                                 : sparkline(h.h, "var(--cool)", "%", h.interval_s, h.start, range, h.error))
+                 : '<div class="chart-legend"><span>Lade Verlauf …</span></div>';
+  return `<div class="chart-tabs">
+      <button data-act="chart" data-mode="t" class="${mode === "t" ? "on" : ""}">Temperatur</button>
+      <button data-act="chart" data-mode="h" class="${mode === "h" ? "on" : ""}">Luftfeuchte</button>
+    </div>
+    <div class="chart-tabs range">${RANGES.map(([k, l]) =>
+      `<button data-act="range" data-range="${k}" class="${range === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    ${body}`;
+}
+
+function renderSensors(sensors) {
+  if (!sensors.length) {
+    grid.innerHTML = `<div class="card empty" style="grid-column:1/-1"><b>Noch kein Sensor verbunden</b>
+      Füge unten deinen ersten TIMMERFLOTTE hinzu.</div>`;
+    return;
+  }
+  const ids = new Set(sensors.map(s => s.id));
+  grid.querySelectorAll(".card[data-id]").forEach(c => { if (!ids.has(c.dataset.id)) c.remove(); });
+  const empty = $(".empty", grid); if (empty) empty.remove();
+
+  for (const s of sensors) {
+    let card = grid.querySelector(`.card[data-id="${s.id}"]`);
+    if (!card) {
+      card = document.createElement("article");
+      card.className = "card";
+      card.dataset.id = s.id;
+      card.innerHTML = `
+        <div class="sensor-head">
+          <span class="sensor-name"></span>
+          <div class="menu">
+            <button class="icon" data-act="menu" aria-label="Menü">⋯</button>
+            <div class="menu-pop">
+              <button data-act="rename">Umbenennen</button>
+              <button data-act="csv">Verlauf als CSV</button>
+              <button data-act="remove" class="danger">Entfernen</button>
+            </div>
+          </div>
+        </div>
+        <div class="status"><span class="dot"></span><span class="st"></span></div>
+        <div class="values">
+          <div class="temp"></div>
+          <div class="hum"></div>
+        </div>
+        <div class="cmf"></div>
+        <div class="meta"><span class="bat"></span><span class="age"></span></div>
+        <div class="chart"></div>`;
+      grid.appendChild(card);
+      loadHistory(s.id);
+    }
+    const [cls, txt] = statusText[s.status] || statusText.offline;
+    $(".sensor-name", card).textContent = s.name;
+    $(".status .dot", card).className = "dot " + cls;
+    $(".st", card).textContent = txt;
+    card.classList.toggle("offline", s.status !== "active");
+    $(".temp", card).innerHTML = s.temp == null ? "–" : fmt(s.temp) + "<sup>°C</sup>";
+    $(".hum", card).innerHTML = (s.hum == null ? "–" : fmt(s.hum, 0) + " %") + "<small>Luftfeuchte</small>";
+    const c = comfort(s.hum);
+    $(".cmf", card).innerHTML = c ? `<span class="comfort" style="--c:${c[1]}">${c[0]}</span>` : "";
+    $(".bat", card).textContent = "Batterie " + battery(s.battery);
+    $(".age", card).textContent = ago(s.age_s);
+    $(".chart", card).innerHTML = chartHtml(s.id);
+  }
+}
+
+function renderThread(t) {
+  const chip = $("#threadChip");
+  const good = ["leader", "router", "child"].includes(t.role);
+  $(".dot", chip).className = "dot " + (good ? "ok" : t.ready ? "warn" : "bad");
+  $("span:last-child", chip).textContent = good
+    ? `Thread „${t.name}“ · Kanal ${t.channel}`
+    : "Thread: " + (t.role || "nicht bereit");
+  chip.title = `Rolle: ${t.role} · PAN ${t.panid}`;
+}
+
+function renderPairing(p) {
+  const box = $("#pairMsg"), btn = $("#pairBtn");
+  const running = p.state === "running";
+  btn.disabled = running;
+  if (p.state === "idle") { box.className = "msg"; lastPairState = p.state; return; }
+  box.className = "msg show" + (p.state === "failed" ? " err" : p.state === "ok" ? " ok" : "");
+  $(".spinner", box).style.display = running ? "" : "none";
+  $("span:last-child", box).textContent = p.msg;
+  if (p.state === "ok" && lastPairState === "running") { $("#code").value = ""; $("#pname").value = ""; }
+  lastPairState = p.state;
+}
+
+async function refresh() {
+  try {
+    const st = await api("/api/state");
+    renderThread(st.thread);
+    renderSensors(st.sensors);
+    renderPairing(st.pairing);
+    $("#footer").textContent = "Bridge läuft seit " + ago(st.uptime_s).replace("vor ", "") + " · aktualisiert " +
+      new Date().toLocaleTimeString("de-DE");
+  } catch (e) {
+    $("#footer").textContent = "Keine Verbindung zur Bridge (" + e.message + ")";
+  }
+}
+
+async function loadHistory(id) {
+  const range = chartRange[id] || "day";
+  try {
+    hist[id + "|" + range] = await api("/api/history?node=" + encodeURIComponent(id) + "&range=" + range);
+    const card = grid.querySelector(`.card[data-id="${id}"]`);
+    if (card) $(".chart", card).innerHTML = chartHtml(id);
+  } catch (e) { /* nächster Versuch beim nächsten Intervall */ }
+}
+
+grid.addEventListener("click", async ev => {
+  const btn = ev.target.closest("button[data-act]");
+  if (!btn) return;
+  const card = btn.closest(".card");
+  const id = card.dataset.id;
+  const act = btn.dataset.act;
+  if (act === "menu") {
+    const pop = $(".menu-pop", card);
+    document.querySelectorAll(".menu-pop.open").forEach(p => p !== pop && p.classList.remove("open"));
+    pop.classList.toggle("open");
+    ev.stopPropagation();
+    return;
+  }
+  document.querySelectorAll(".menu-pop.open").forEach(p => p.classList.remove("open"));
+  if (act === "chart") {
+    chartMode[id] = btn.dataset.mode;
+    $(".chart", card).innerHTML = chartHtml(id);
+  } else if (act === "range") {
+    chartRange[id] = btn.dataset.range;
+    $(".chart", card).innerHTML = chartHtml(id);
+    loadHistory(id);
+  } else if (act === "csv") {
+    location.href = "/api/export.csv?node=" + encodeURIComponent(id);
+  } else if (act === "rename") {
+    const name = prompt("Neuer Name:", $(".sensor-name", card).textContent);
+    if (name && name.trim()) {
+      try { await api("/api/rename", { node: id, name: name.trim().slice(0, 23) }); refresh(); }
+      catch (e) { alert(e.message); }
+    }
+  } else if (act === "remove") {
+    if (confirm("Sensor „" + $(".sensor-name", card).textContent + "“ entfernen?\n\n" +
+                "Um ihn später wieder zu verbinden, den Sensor auf Werkseinstellungen zurücksetzen.")) {
+      try { await api("/api/remove", { node: id }); refresh(); } catch (e) { alert(e.message); }
+    }
+  }
+});
+document.addEventListener("click", () => document.querySelectorAll(".menu-pop.open").forEach(p => p.classList.remove("open")));
+
+$("#pairForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  try {
+    await api("/api/pair", { code: $("#code").value.trim(), name: $("#pname").value.trim() });
+    renderPairing({ state: "running", msg: "Suche Sensor per Bluetooth …" });
+    lastPairState = "running";
+  } catch (e) {
+    renderPairing({ state: "failed", msg: e.message });
+  }
+});
+
+async function loadAuth() {
+  try {
+    const a = await api("/api/auth");
+    const box = $("#authBox");
+    if (!a.set) {
+      box.hidden = false;
+      box.classList.add("warn");
+      $("#authTitle").textContent = "Zugang schützen";
+      $("#authText").textContent = "Die Oberfläche ist noch nicht geschützt – jeder in deinem WLAN kann Sensoren hinzufügen oder " +
+        "entfernen. Lege jetzt Benutzername und Passwort fest. Danach fragt der Browser beim Öffnen danach.";
+      $("#authToggle").hidden = true;
+    } else {
+      box.classList.remove("warn");
+      $("#authTitle").textContent = "Passwort ändern";
+      $("#authText").textContent = "Nach dem Speichern fragt der Browser nach den neuen Zugangsdaten.";
+      $("#authToggle").hidden = false;
+    }
+  } catch (e) { /* ignorieren */ }
+}
+
+$("#authToggle").addEventListener("click", () => { $("#authBox").hidden = !$("#authBox").hidden; });
+
+$("#authForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const msg = $("#authMsg");
+  const show = (text, cls) => { msg.className = "msg show " + cls; $("span", msg).textContent = text; };
+  if ($("#authPass").value !== $("#authPass2").value) return show("Die Passwörter stimmen nicht überein.", "err");
+  try {
+    await api("/api/password", { user: $("#authUser").value.trim(), password: $("#authPass").value });
+    $("#authPass").value = $("#authPass2").value = "";
+    show("Gespeichert. Seite neu laden und mit den neuen Zugangsdaten anmelden.", "ok");
+    setTimeout(() => location.reload(), 1500);
+  } catch (e) { show(e.message, "err"); }
+});
+
+const AL_TEXT = ["host", "user", "from", "to"];
+const AL_NUM = ["port", "hum_high", "hum_low", "temp_high", "temp_low", "delay_min", "batt_low", "offline_h", "repeat_h"];
+const AL_BOOL = ["enabled", "hum_high_on", "hum_low_on", "temp_high_on", "temp_low_on", "batt_on", "offline_on", "clear_mail"];
+
+function alStatus(c) {
+  $("#alState").textContent = c.enabled ? "aktiv" : "aus";
+  $("#alMsg span").textContent = c.status || "";
+  $("#alMsg").className = "msg show" + (/FEHLER/.test(c.status || "") ? " err" : /gesendet/.test(c.status || "") ? " ok" : "");
+}
+
+async function loadAlerts(fillForm) {
+  try {
+    const c = await api("/api/alerts");
+    if (fillForm) {
+      AL_TEXT.forEach(k => $("#al_" + k).value = c[k] || "");
+      AL_NUM.forEach(k => $("#al_" + k).value = c[k]);
+      AL_BOOL.forEach(k => $("#al_" + k).checked = !!c[k]);
+      $("#al_pass").value = "";
+      $("#al_pass").placeholder = c.pass_set ? "gespeichert – leer lassen = unverändert" : "Passwort des Mail-Kontos";
+    }
+    alStatus(c);
+  } catch (e) { /* ignorieren */ }
+}
+
+function alForm() {
+  const c = {};
+  AL_TEXT.forEach(k => c[k] = $("#al_" + k).value.trim());
+  AL_NUM.forEach(k => c[k] = Number($("#al_" + k).value));
+  AL_BOOL.forEach(k => c[k] = $("#al_" + k).checked);
+  c.pass = $("#al_pass").value;
+  return c;
+}
+
+$("#alSave").addEventListener("click", async () => {
+  try {
+    await api("/api/alerts", alForm());
+    $("#alMsg").className = "msg show ok"; $("#alMsg span").textContent = "Gespeichert.";
+    loadAlerts(true);
+  } catch (e) { $("#alMsg").className = "msg show err"; $("#alMsg span").textContent = e.message; }
+});
+
+$("#alTest").addEventListener("click", async () => {
+  try {
+    await api("/api/alerts", alForm());
+    await api("/api/alerts/test", {});
+    $("#alMsg").className = "msg show"; $("#alMsg span").textContent = "Testmail wird gesendet …";
+    let n = 0;
+    const iv = setInterval(async () => { await loadAlerts(false); if (++n > 10) clearInterval(iv); }, 2000);
+  } catch (e) { $("#alMsg").className = "msg show err"; $("#alMsg span").textContent = e.message; }
+});
+
+loadAlerts(true);
+loadAuth();
+refresh();
+setInterval(refresh, 5000);
+setInterval(() => grid.querySelectorAll(".card[data-id]").forEach(c => loadHistory(c.dataset.id)), 60000);
+</script>
+</body>
+</html>

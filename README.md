@@ -22,7 +22,7 @@ S3 GPIO17/18 = UART zum H2, GPIO7 = H2-Reset, GPIO8 = H2-Boot).
    (RCP) hat. Falls nicht: `arduino/h2_durchreiche` auf den S3 laden und den H2 mit dem
    ESP-IDF-Beispiel `examples/openthread/ot_rcp` über den S3 flashen:
    `esptool --chip esp32h2 -p COMx -b 115200 --before no_reset --after no_reset --no-stub write_flash @flash_args`
-2. **Bridge flashen:** `bridge_firmware.zip` aus den [Releases](../../releases) entpacken, dann
+2. **Bridge flashen:** Ordner `firmware/` (auch im ZIP jedes [Release](../../releases)) öffnen, dann
    `python -m esptool --chip esp32s3 -p COMx erase_flash` und
    `python -m esptool --chip esp32s3 -p COMx -b 460800 write_flash "@flash_args"`.
    Updates später **ohne** `erase_flash` – WLAN, Sensoren und Einstellungen bleiben erhalten.

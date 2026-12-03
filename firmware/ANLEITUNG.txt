@@ -1,0 +1,17 @@
+TIMMERFLOTTE-Bridge – fertige Firmware fuer ESP32-S3-N8R2 + ESP32-H2 (H2 hat bereits RCP-Firmware)
+
+PY = C:\Espressif\tools\python\v5.4.5\venv\Scripts\python.exe
+(in PowerShell z. B.:  $PY = "C:\Espressif\tools\python\v5.4.5\venv\Scripts\python.exe")
+
+UPDATE (WLAN, Sensoren und Passwort bleiben erhalten – KEIN erase_flash!)
+   cd <dieser Ordner>
+   & $PY -m esptool --chip esp32s3 -p COM12 -b 460800 write_flash "@flash_args"
+
+ERSTINSTALLATION (loescht alles)
+   & $PY -m esptool --chip esp32s3 -p COM12 erase_flash
+   & $PY -m esptool --chip esp32s3 -p COM12 -b 460800 write_flash "@flash_args"
+   WLAN: Serieller Monitor (115200, "Neue Zeile"):  matter esp wifi connect "WLAN-Name" "Passwort"
+
+PASSWORT DER WEBOBERFLAECHE VERGESSEN
+   Serieller Monitor:  webpass            (Schutz entfernen)
+   oder               webpass admin NeuesPasswort

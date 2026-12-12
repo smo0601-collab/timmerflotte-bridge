@@ -45,7 +45,9 @@ namespace {
 constexpr uint32_t kClusterTemperature = 0x0402; // Temperature Measurement
 constexpr uint32_t kClusterHumidity = 0x0405;    // Relative Humidity Measurement
 constexpr uint32_t kClusterPowerSource = 0x002F; // Power Source
+constexpr uint32_t kClusterBooleanState = 0x0045; // MYGGBETT (Kontakt), KLIPPBOK (Wasser)
 constexpr uint32_t kAttrMeasuredValue = 0x0000;
+constexpr uint32_t kAttrStateValue = 0x0000;
 constexpr uint32_t kAttrBatPercentRemaining = 0x000C;
 
 constexpr int64_t kSecond = 1000000LL;
@@ -71,6 +73,10 @@ struct node_t {
     uint8_t batt;  // 0,5 %
     int64_t last_update_us; // 0 = noch nie
 
+    uint8_t type;           // tf_type_t
+    bool bool_valid, bool_state;
+    int64_t bool_change_us; // letzte Zustandsänderung
+
     sub_state_t sub;
     void *sub_cmd;
     int64_t sub_since_us;
@@ -88,6 +94,7 @@ struct node_t {
 
 struct hist_job_t {
     bool forget;
+    bool fine;
     uint64_t node_id;
     hist_rec_t rec;
 };
@@ -99,6 +106,9 @@ struct persist_entry_t {
 
 struct pairing_t {
     pair_state_t state;
+    bool pase_ok;
+    bool cancelled;
+    uint8_t type;
     char msg[192];
     char code[48];
     char name[TF_NAME_LEN];
@@ -123,6 +133,8 @@ void history_writer_task(void *)
         if (xQueueReceive(s_hist_queue, &job, portMAX_DELAY) == pdTRUE) {
             if (job.forget) {
                 history_store_forget(job.node_id);
+            } else if (job.fine) {
+                history_store_append_fine(job.node_id, &job.rec);
             } else {
                 history_store_append(job.node_id, &job.rec);
             }
@@ -167,10 +179,19 @@ void save_nodes_locked()
         ESP_LOGE(TAG, "NVS konnte nicht geöffnet werden");
         return;
     }
+    uint8_t types[TF_MAX_NODES] = {0};
+    {
+        size_t i = 0;
+        for (auto &n : s_nodes) {
+            if (n.used) types[i++] = n.type;
+        }
+    }
     if (count > 0) {
         nvs_set_blob(h, "nodes", entries, count * sizeof(persist_entry_t));
+        nvs_set_blob(h, "types", types, count);
     } else {
         nvs_erase_key(h, "nodes");
+        nvs_erase_key(h, "types");
     }
     nvs_set_u64(h, "next_id", s_next_node_id);
     nvs_commit(h);
@@ -184,6 +205,9 @@ void load_nodes()
         return; // erster Start
     }
     persist_entry_t entries[TF_MAX_NODES];
+    uint8_t types[TF_MAX_NODES] = {0};
+    size_t tsize = sizeof(types);
+    nvs_get_blob(h, "types", types, &tsize); // fehlt bei älteren Versionen -> alles Klimasensoren
     size_t size = sizeof(entries);
     if (nvs_get_blob(h, "nodes", entries, &size) == ESP_OK) {
         size_t count = size / sizeof(persist_entry_t);
@@ -193,6 +217,7 @@ void load_nodes()
             n.node_id = entries[i].node_id;
             memcpy(n.name, entries[i].name, TF_NAME_LEN);
             n.name[TF_NAME_LEN - 1] = 0;
+            n.type = i < tsize ? types[i] : static_cast<uint8_t>(TF_TYPE_CLIMATE);
             n.sub = SUB_IDLE;
             ESP_LOGI(TAG, "Gespeicherter Sensor: 0x%" PRIX64 " (%s)", n.node_id, n.name);
         }
@@ -202,6 +227,27 @@ void load_nodes()
         s_next_node_id = next;
     }
     nvs_close(h);
+
+    // Reparatur für Firmware v1.0.0: dort wurde wegen eines esp-matter-Fehlers der Fabric-Index (1)
+    // statt der Node-ID gespeichert. Das zuletzt erfolgreiche Pairing ist die zuletzt vergebene ID.
+    bool repaired = false;
+    for (auto &n : s_nodes) {
+        if (n.used && n.node_id < 0x1001 && s_next_node_id > 0x1001) {
+            uint64_t fixed = s_next_node_id - 1;
+            bool taken = false;
+            for (auto &o : s_nodes) {
+                taken |= o.used && o.node_id == fixed;
+            }
+            if (!taken) {
+                ESP_LOGW(TAG, "Korrigiere Node-ID 0x%" PRIX64 " -> 0x%" PRIX64 " (%s)", n.node_id, fixed, n.name);
+                n.node_id = fixed;
+                repaired = true;
+            }
+        }
+    }
+    if (repaired) {
+        save_nodes_locked();
+    }
 }
 
 /* ------------------------------------------------------- Subscriptions */
@@ -232,6 +278,18 @@ void on_attribute(uint64_t node_id, const chip::app::ConcreteDataAttributePath &
             } else if (data->Get(v) == CHIP_NO_ERROR) {
                 n->hum = v;
                 n->hum_valid = true;
+            }
+        } else if (path.mClusterId == kClusterBooleanState && path.mAttributeId == kAttrStateValue) {
+            bool v = false;
+            if (is_null) {
+                n->bool_valid = false;
+            } else if (data->Get(v) == CHIP_NO_ERROR) {
+                if (!n->bool_valid || v != n->bool_state) {
+                    n->bool_change_us = esp_timer_get_time();
+                    ESP_LOGI(TAG, "%s: Zustand %s", n->name, v ? "true" : "false");
+                }
+                n->bool_state = v;
+                n->bool_valid = true;
             }
         } else if (path.mClusterId == kClusterPowerSource && path.mAttributeId == kAttrBatPercentRemaining) {
             uint8_t v = 0;
@@ -284,7 +342,7 @@ void start_subscription(uint64_t node_id)
 {
     ScopedMemoryBufferWithSize<AttributePathParams> attrs;
     ScopedMemoryBufferWithSize<chip::app::EventPathParams> events;
-    attrs.Alloc(3);
+    attrs.Alloc(4);
     if (!attrs.Get()) {
         ESP_LOGE(TAG, "Kein Speicher für Attributpfade");
         return;
@@ -293,6 +351,7 @@ void start_subscription(uint64_t node_id)
     attrs[0] = AttributePathParams(chip::kInvalidEndpointId, kClusterTemperature, kAttrMeasuredValue);
     attrs[1] = AttributePathParams(chip::kInvalidEndpointId, kClusterHumidity, kAttrMeasuredValue);
     attrs[2] = AttributePathParams(chip::kInvalidEndpointId, kClusterPowerSource, kAttrBatPercentRemaining);
+    attrs[3] = AttributePathParams(chip::kInvalidEndpointId, kClusterBooleanState, kAttrStateValue);
 
     subscribe_command *cmd = chip::Platform::New<subscribe_command>(
         node_id, std::move(attrs), std::move(events), 1, CONFIG_TF_SUB_MAX_INTERVAL, true, on_attribute, nullptr,
@@ -332,6 +391,12 @@ void watchdog_work(intptr_t)
     int count = 0;
 
     lock();
+    if (s_pair.state == PAIR_RUNNING && !s_pair.pase_ok && now - s_pair.started_us > 75 * kSecond) {
+        s_pair.state = PAIR_FAILED;
+        snprintf(s_pair.msg, sizeof(s_pair.msg),
+                 "Sensor nicht gefunden. Pulsiert die weiße LED im Batteriefach? Sonst Systemtaste 10 s halten "
+                 "(Werksreset) und direkt neben der Bridge erneut verbinden. Passt der Code zu diesem Sensor?");
+    }
     if (s_pair.state == PAIR_RUNNING && now - s_pair.started_us > kPairingTimeout) {
         s_pair.state = PAIR_FAILED;
         snprintf(s_pair.msg, sizeof(s_pair.msg),
@@ -379,7 +444,7 @@ void history_timer_cb(void *)
     const int64_t now = esp_timer_get_time();
     const time_t wall = time(nullptr);
     const uint32_t cur_hour = time_valid(wall) ? static_cast<uint32_t>(wall / 3600) : 0;
-    hist_job_t jobs[TF_MAX_NODES];
+    hist_job_t jobs[2 * TF_MAX_NODES];
     int njobs = 0;
 
     lock();
@@ -395,13 +460,23 @@ void history_timer_cb(void *)
             n.hist_count++;
         }
 
-        if (cur_hour == 0) {
-            continue; // noch keine Uhrzeit
+        if (cur_hour == 0 || n.type != TF_TYPE_CLIMATE) {
+            continue; // noch keine Uhrzeit bzw. kein Klimasensor
+        }
+        if (fresh && (n.temp_valid || n.hum_valid)) {
+            hist_job_t &f = jobs[njobs++];
+            f.forget = false;
+            f.fine = true;
+            f.node_id = n.node_id;
+            f.rec.hour = static_cast<uint32_t>(wall / 300);
+            f.rec.temp = n.temp_valid ? n.temp : kInvalidTemp;
+            f.rec.hum = n.hum_valid ? n.hum : kInvalidHum;
         }
         if (n.acc_hour != cur_hour) {
             if (n.acc_hour != 0 && (n.acc_t_cnt || n.acc_h_cnt)) {
                 hist_job_t &j = jobs[njobs++];
                 j.forget = false;
+                j.fine = false;
                 j.node_id = n.node_id;
                 j.rec.hour = n.acc_hour;
                 j.rec.temp = n.acc_t_cnt ? static_cast<int16_t>(n.acc_t_sum / n.acc_t_cnt) : kInvalidTemp;
@@ -441,6 +516,7 @@ void on_pase(CHIP_ERROR err)
     lock();
     if (s_pair.state == PAIR_RUNNING) {
         if (err == CHIP_NO_ERROR) {
+            s_pair.pase_ok = true;
             snprintf(s_pair.msg, sizeof(s_pair.msg), "Verbunden – Sensor wird ins Thread-Netz aufgenommen …");
         } else {
             pair_fail_locked("Bluetooth-Verbindung fehlgeschlagen (%s). Code richtig? Sensor im Pairing-Modus?",
@@ -452,7 +528,12 @@ void on_pase(CHIP_ERROR err)
 
 void on_commissioning_success(chip::ScopedNodeId peer)
 {
-    const uint64_t node_id = peer.GetNodeId();
+    // esp-matter v1.4 vertauscht Node-ID und Fabric-Index im ScopedNodeId – daher die selbst
+    // vergebene Node-ID aus dem laufenden Pairing verwenden.
+    (void) peer;
+    lock();
+    const uint64_t node_id = s_pair.node_id;
+    unlock();
     ESP_LOGI(TAG, "Sensor 0x%" PRIX64 " erfolgreich eingerichtet", node_id);
     lock();
     node_t *n = find_node_locked(node_id);
@@ -469,6 +550,7 @@ void on_commissioning_success(chip::ScopedNodeId peer)
     }
     if (n) {
         strncpy(n->name, s_pair.name, TF_NAME_LEN - 1);
+        n->type = s_pair.type;
         n->sub = SUB_IDLE;
         n->sub_since_us = 0; // sofort abonnieren
         save_nodes_locked();
@@ -483,6 +565,10 @@ void on_commissioning_failure(chip::ScopedNodeId peer, CHIP_ERROR err, chip::Con
                               std::optional<chip::Credentials::AttestationVerificationResult> attestation)
 {
     lock();
+    if (s_pair.cancelled) {
+        unlock();
+        return;
+    }
     s_pair.state = PAIR_FAILED;
     if (attestation.has_value() &&
         attestation.value() != chip::Credentials::AttestationVerificationResult::kSuccess) {
@@ -603,7 +689,7 @@ void sensors_init()
     esp_timer_start_periodic(s_history_timer, static_cast<uint64_t>(CONFIG_TF_HISTORY_INTERVAL) * kSecond);
 }
 
-esp_err_t sensors_pair(const char *setup_code, const char *name, char *err_msg, size_t err_len)
+esp_err_t sensors_pair(const char *setup_code, const char *name, uint8_t type, char *err_msg, size_t err_len)
 {
     char code[sizeof(s_pair.code)];
     if (!setup_code || !normalize_code(setup_code, code, sizeof(code))) {
@@ -628,6 +714,7 @@ esp_err_t sensors_pair(const char *setup_code, const char *name, char *err_msg, 
     }
     memset(&s_pair, 0, sizeof(s_pair));
     s_pair.state = PAIR_RUNNING;
+    s_pair.type = type <= TF_TYPE_LEAK ? type : static_cast<uint8_t>(TF_TYPE_CLIMATE);
     strncpy(s_pair.code, code, sizeof(s_pair.code) - 1);
     if (name && name[0]) {
         strncpy(s_pair.name, name, TF_NAME_LEN - 1);
@@ -641,6 +728,31 @@ esp_err_t sensors_pair(const char *setup_code, const char *name, char *err_msg, 
     unlock();
 
     chip::DeviceLayer::PlatformMgr().ScheduleWork(pair_work, 0);
+    return ESP_OK;
+}
+
+namespace {
+void cancel_work(intptr_t arg)
+{
+    const uint64_t node_id = static_cast<uint64_t>(static_cast<uint32_t>(arg));
+    CHIP_ERROR err = matter_controller_client::get_instance().get_commissioner()->StopPairing(node_id);
+    ESP_LOGW(TAG, "Pairing für 0x%" PRIX64 " abgebrochen (%s)", node_id, err.AsString());
+}
+} // namespace
+
+esp_err_t sensors_pair_cancel()
+{
+    lock();
+    if (s_pair.state != PAIR_RUNNING) {
+        unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_pair.cancelled = true;
+    s_pair.state = PAIR_FAILED;
+    snprintf(s_pair.msg, sizeof(s_pair.msg), "Abgebrochen.");
+    const uint64_t node_id = s_pair.node_id;
+    unlock();
+    chip::DeviceLayer::PlatformMgr().ScheduleWork(cancel_work, static_cast<intptr_t>(static_cast<uint32_t>(node_id)));
     return ESP_OK;
 }
 
@@ -727,6 +839,14 @@ char *sensors_state_json()
             status = "connecting";
         }
         cJSON_AddStringToObject(o, "status", status);
+        static const char *kTypes[] = {"climate", "contact", "leak"};
+        cJSON_AddStringToObject(o, "type", kTypes[n.type <= TF_TYPE_LEAK ? n.type : 0]);
+        if (n.bool_valid) {
+            cJSON_AddBoolToObject(o, "state", n.bool_state);
+            cJSON_AddNumberToObject(o, "state_age_s", static_cast<double>((now - n.bool_change_us) / kSecond));
+        } else {
+            cJSON_AddNullToObject(o, "state");
+        }
         cJSON_AddItemToArray(arr, o);
     }
     unlock();
@@ -780,7 +900,39 @@ char *sensors_history_json(uint64_t node_id, const char *range)
     cJSON *h = cJSON_AddArrayToObject(root, "h");
     const time_t wall = time(nullptr);
 
-    if (!range || strcmp(range, "day") == 0) {
+    if ((!range || strcmp(range, "day") == 0) && time_valid(wall)) {
+        // 24 h im 5-Minuten-Raster aus dem Flash (übersteht Neustarts und Updates)
+        const uint32_t n = 288;
+        const uint32_t cur = static_cast<uint32_t>(wall / 300);
+        bucket_ctx_t c = {};
+        c.n = n;
+        c.bucket_hours = 1; // hier: 1 Bucket = 5 Minuten
+        c.start_hour = cur - n + 1;
+        c.t_sum = static_cast<int32_t *>(calloc(n, sizeof(int32_t)));
+        c.h_sum = static_cast<int32_t *>(calloc(n, sizeof(int32_t)));
+        c.t_cnt = static_cast<uint16_t *>(calloc(n, sizeof(uint16_t)));
+        c.h_cnt = static_cast<uint16_t *>(calloc(n, sizeof(uint16_t)));
+        if (c.t_sum && c.h_sum && c.t_cnt && c.h_cnt) {
+            history_store_foreach_fine(node_id, bucket_cb, &c);
+            // vorne leere Werte abschneiden (Sensor neu / Verlauf jünger als 24 h)
+            uint32_t first = 0;
+            while (first < n && !c.t_cnt[first] && !c.h_cnt[first]) {
+                first++;
+            }
+            for (uint32_t i = first; i < n; i++) {
+                cJSON_AddItemToArray(t, c.t_cnt[i] ? cJSON_CreateNumber(c.t_sum[i] / c.t_cnt[i] / 100.0)
+                                                   : cJSON_CreateNull());
+                cJSON_AddItemToArray(h, c.h_cnt[i] ? cJSON_CreateNumber(c.h_sum[i] / c.h_cnt[i] / 100.0)
+                                                   : cJSON_CreateNull());
+            }
+            cJSON_AddNumberToObject(root, "start", (c.start_hour + first) * 300.0);
+        }
+        free(c.t_sum);
+        free(c.h_sum);
+        free(c.t_cnt);
+        free(c.h_cnt);
+        cJSON_AddNumberToObject(root, "interval_s", 300);
+    } else if (!range || strcmp(range, "day") == 0) {
         // 24 h aus dem RAM (5-Minuten-Raster)
         cJSON_AddNumberToObject(root, "interval_s", CONFIG_TF_HISTORY_INTERVAL);
         lock();
@@ -866,6 +1018,10 @@ int sensors_snapshot(tf_snapshot_t *out, int max)
         o.hum = n.hum / 100.0f;
         o.battery = n.batt / 2.0f;
         o.age_s = n.last_update_us ? (now - n.last_update_us) / kSecond : -1;
+        o.type = n.type;
+        o.bool_valid = n.bool_valid;
+        o.bool_state = n.bool_state;
+        o.bool_age_s = n.bool_valid ? (now - n.bool_change_us) / kSecond : -1;
     }
     unlock();
     return count;

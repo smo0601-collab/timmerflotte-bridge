@@ -112,3 +112,11 @@ CONFIG_SPIFFS_ATTESTATION_TRUST_STORE=y
 # Webserver
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_HTTPD_MAX_URI_LEN=512
+
+# Updates ueber die Weboberflaeche: neue Firmware wird erst nach erfolgreichem Start bestaetigt,
+# sonst springt der Bootloader automatisch zur vorherigen Version zurueck.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Mehr mDNS-Dienste: Thread-Geräte werden per SRP angemeldet und von der Bridge im WLAN
+# angekündigt – mit nur 10 Plätzen sind neue Sensoren nach einigen Kopplungen nicht auffindbar.
+CONFIG_MDNS_MAX_SERVICES=40

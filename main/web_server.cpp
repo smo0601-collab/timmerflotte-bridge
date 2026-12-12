@@ -5,11 +5,14 @@
  *   GET  /api/state            Thread-Status, Pairing-Status, alle Sensoren mit Messwerten
  *   GET  /api/history?node=ID  24-h-Verlauf eines Sensors
  *   POST /api/pair             {"code":"MT:... oder 11-stellig","name":"Bad"}
+ *   POST /api/pair/cancel      laufendes Pairing abbrechen
  *   POST /api/rename           {"node":"1001","name":"Küche"}
  *   POST /api/remove           {"node":"1001"}
  *   GET  /api/history?node=ID&range=day|week|month|year
  *   GET  /api/export.csv?node=ID   alle Stundenwerte als CSV (Excel)
  *   GET  /api/alerts / POST /api/alerts / POST /api/alerts/test   E-Mail-Benachrichtigungen
+ *   GET  /api/version          laufende Firmware-Version
+ *   POST /api/update           neue Firmware (.bin, roh im Body) -> zweiter App-Slot, Neustart
  *   GET  /api/auth             {"set":true|false}
  *   POST /api/password         {"user":"admin","password":"..."}
  *
@@ -31,7 +34,12 @@
 #include <string.h>
 
 #include <cJSON.h>
+#include <esp_app_desc.h>
+#include <esp_app_format.h>
 #include <esp_http_server.h>
+#include <esp_ota_ops.h>
+#include <esp_system.h>
+#include <esp_timer.h>
 #include <esp_log.h>
 
 static const char *TAG = "web";
@@ -158,11 +166,27 @@ static esp_err_t pair_post(httpd_req_t *req)
         return send_error(req, "400 Bad Request", "Ungültige Anfrage");
     }
     char err[160] = {0};
-    esp_err_t res = sensors_pair(json_str(body, "code"), json_str(body, "name"), err, sizeof(err));
+    const char *t = json_str(body, "type");
+    uint8_t type = TF_TYPE_CLIMATE;
+    if (t && strcmp(t, "contact") == 0) {
+        type = TF_TYPE_CONTACT;
+    } else if (t && strcmp(t, "leak") == 0) {
+        type = TF_TYPE_LEAK;
+    }
+    esp_err_t res = sensors_pair(json_str(body, "code"), json_str(body, "name"), type, err, sizeof(err));
     cJSON_Delete(body);
     if (res != ESP_OK) {
         return send_error(req, "400 Bad Request", err);
     }
+    return send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t pair_cancel_post(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    sensors_pair_cancel();
     return send_json(req, "200 OK", "{\"ok\":true}");
 }
 
@@ -327,13 +351,155 @@ static esp_err_t alerts_test_post(httpd_req_t *req)
     return send_json(req, "200 OK", "{\"ok\":true}");
 }
 
+/* ------------------------------------------------- Firmware-Update */
+
+static esp_err_t version_get(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    const esp_app_desc_t *d = esp_app_get_description();
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "version", d->version);
+    char built[40];
+    snprintf(built, sizeof(built), "%s %s", d->date, d->time);
+    cJSON_AddStringToObject(o, "built", built);
+    cJSON_AddStringToObject(o, "idf", d->idf_ver);
+    cJSON_AddStringToObject(o, "partition", running ? running->label : "?");
+    cJSON_AddBoolToObject(o, "ota", next != nullptr);
+    char *s = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    esp_err_t r = send_json(req, "200 OK", s ? s : "{}");
+    cJSON_free(s);
+    return r;
+}
+
+static void restart_cb(void *)
+{
+    esp_restart();
+}
+
+static esp_err_t update_post(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    const esp_partition_t *part = esp_ota_get_next_update_partition(nullptr);
+    if (!part) {
+        return send_error(req, "400 Bad Request",
+                          "Diese Firmware-Installation hat keinen Update-Platz. Bitte einmalig per USB flashen.");
+    }
+    if (req->content_len < 100 * 1024 || req->content_len > part->size) {
+        return send_error(req, "400 Bad Request", "Datei hat nicht die Größe einer Bridge-Firmware.");
+    }
+
+    char *buf = static_cast<char *>(malloc(4096));
+    if (!buf) {
+        return send_error(req, "500 Internal Server Error", "Kein Speicher");
+    }
+    const size_t kCheck = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t);
+    size_t remaining = req->content_len;
+    esp_ota_handle_t handle = 0;
+    bool begun = false;
+    esp_err_t err = ESP_OK;
+    char msg[160] = {0};
+    int64_t last_log = 0;
+
+    while (remaining > 0 && err == ESP_OK) {
+        // Ersten Block vollständig lesen, damit die Kennung der Firmware geprüft werden kann
+        size_t want = remaining < 4096 ? remaining : 4096;
+        size_t got = 0;
+        do {
+            int r = httpd_req_recv(req, buf + got, want - got);
+            if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+                continue;
+            }
+            if (r <= 0) {
+                err = ESP_FAIL;
+                snprintf(msg, sizeof(msg), "Übertragung abgebrochen.");
+                break;
+            }
+            got += r;
+        } while (!begun && got < want && got < kCheck);
+        if (err != ESP_OK) {
+            break;
+        }
+        if (!begun) {
+            esp_app_desc_t desc;
+            if (got < kCheck) {
+                err = ESP_FAIL;
+                snprintf(msg, sizeof(msg), "Datei zu kurz.");
+                break;
+            }
+            memcpy(&desc, buf + sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t), sizeof(desc));
+            if (desc.magic_word != ESP_APP_DESC_MAGIC_WORD ||
+                strncmp(desc.project_name, esp_app_get_description()->project_name, sizeof(desc.project_name)) != 0) {
+                err = ESP_ERR_INVALID_ARG;
+                snprintf(msg, sizeof(msg),
+                         "Das ist keine Bridge-Firmware. Bitte die Datei timmerflotte_bridge.bin wählen.");
+                break;
+            }
+            ESP_LOGI(TAG, "Update auf Version %s startet (Slot %s)", desc.version, part->label);
+            err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle);
+            if (err != ESP_OK) {
+                snprintf(msg, sizeof(msg), "Update konnte nicht gestartet werden (%s).", esp_err_to_name(err));
+                break;
+            }
+            begun = true;
+        }
+        err = esp_ota_write(handle, buf, got);
+        if (err != ESP_OK) {
+            snprintf(msg, sizeof(msg), "Schreiben fehlgeschlagen (%s).", esp_err_to_name(err));
+            break;
+        }
+        remaining -= got;
+        if (esp_timer_get_time() - last_log > 2000000) {
+            last_log = esp_timer_get_time();
+            ESP_LOGI(TAG, "Update: noch %u KB", static_cast<unsigned>(remaining / 1024));
+        }
+    }
+    free(buf);
+
+    if (err == ESP_OK) {
+        err = esp_ota_end(handle);
+        if (err != ESP_OK) {
+            snprintf(msg, sizeof(msg), "Firmware-Datei ist beschädigt (Prüfsumme falsch).");
+        } else {
+            err = esp_ota_set_boot_partition(part);
+            if (err != ESP_OK) {
+                snprintf(msg, sizeof(msg), "Umschalten fehlgeschlagen (%s).", esp_err_to_name(err));
+            }
+        }
+    } else if (begun) {
+        esp_ota_abort(handle);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Update fehlgeschlagen: %s", msg);
+        return send_error(req, "400 Bad Request", msg[0] ? msg : esp_err_to_name(err));
+    }
+
+    ESP_LOGW(TAG, "Update erfolgreich – Neustart");
+    send_json(req, "200 OK", "{\"ok\":true}");
+    static esp_timer_handle_t s_restart;
+    esp_timer_create_args_t args = {};
+    args.callback = restart_cb;
+    args.name = "ota_restart";
+    if (esp_timer_create(&args, &s_restart) == ESP_OK) {
+        esp_timer_start_once(s_restart, 1500 * 1000);
+    }
+    return ESP_OK;
+}
+
 esp_err_t web_server_start()
 {
     if (s_server) {
         return ESP_OK;
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 14;
+    config.max_uri_handlers = 20;
+    config.recv_wait_timeout = 15;
     config.stack_size = 10240;
     config.lru_purge_enable = true;
 
@@ -349,6 +515,7 @@ esp_err_t web_server_start()
         {"/api/state", HTTP_GET, state_get, nullptr},
         {"/api/history", HTTP_GET, history_get, nullptr},
         {"/api/pair", HTTP_POST, pair_post, nullptr},
+        {"/api/pair/cancel", HTTP_POST, pair_cancel_post, nullptr},
         {"/api/rename", HTTP_POST, rename_post, nullptr},
         {"/api/remove", HTTP_POST, remove_post, nullptr},
         {"/api/auth", HTTP_GET, auth_get, nullptr},
@@ -356,6 +523,8 @@ esp_err_t web_server_start()
         {"/api/alerts", HTTP_GET, alerts_get, nullptr},
         {"/api/alerts", HTTP_POST, alerts_post, nullptr},
         {"/api/alerts/test", HTTP_POST, alerts_test_post, nullptr},
+        {"/api/version", HTTP_GET, version_get, nullptr},
+        {"/api/update", HTTP_POST, update_post, nullptr},
         {"/api/password", HTTP_POST, password_post, nullptr},
     };
     for (const auto &route : routes) {

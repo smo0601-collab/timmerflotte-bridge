@@ -1,0 +1,20 @@
+TIMMERFLOTTE-Bridge Gehaeuse v4 – verschraubt, Platine passgenau
+Platine gemessen: 51,5 x 51 mm, Antennen 6,3 mm (S3) / 5,3 mm (H2)
+Aussenmasse ca. 67 x 55 x 18 mm, Montage an IKEA SKADIS (USB-Kabel nach unten)
+
+SCHRAUBEN: 4 x M3 x 10 mm Zylinderkopf (M3 x 12 geht auch).
+  Die Schrauben schneiden ihr Gewinde selbst in die 2,6-mm-Kernloecher der Dome:
+  beim ersten Eindrehen langsam und gerade, nicht ueberdrehen.
+
+PASSUNG: Die Platine liegt mit 0,25 mm Spiel an Waenden und Schraubdomen an.
+  Falls sie klemmt: Kanten mit Cutter/Feile leicht entgraten
+  oder in der .scad-Datei clr = 0.35 setzen.
+
+DRUCK (schnell):
+  base.stl – liegt richtig (Oberseite auf dem Bett), ohne Stuetzen
+  lid.stl  – Aussenseite nach unten, ohne Stuetzen
+  0,28 mm Schicht, 4 Waende, 3 Schichten oben/unten, 10 % Infill
+  Dunkles, undurchsichtiges Filament (sonst scheint die LED durch), kein Metall/Carbon.
+
+Deckel passt nur in einer Richtung (Schraubloecher) – dann sitzt der Lichtschacht
+automatisch ueber der roten LED.

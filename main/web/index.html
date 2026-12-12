@@ -69,6 +69,11 @@
   input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   #code { flex: 2 1 240px; font-family: ui-monospace, Menlo, Consolas, monospace; }
   #pname { flex: 1 1 150px; }
+  select { font: inherit; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--ink); flex: 1 1 230px; }
+  .bstate { font-size: 34px; font-weight: 600; line-height: 1.1; letter-spacing: -.01em; }
+  .bstate small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-top: 4px; }
+  .card.alarm { border-color: var(--bad); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 35%, transparent); }
   .msg { margin-top: 12px; font-size: 14px; display: none; align-items: center; gap: 10px; }
   .msg.show { display: flex; }
   .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
@@ -96,12 +101,16 @@
   .al-hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
   .al-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
   .switch { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 12px; }
+  .progress { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 12px; display: none; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .fw-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .fw-row input[type=file] { flex: 1 1 240px; padding: 7px; }
   .linkbtn { border: none; padding: 0; color: var(--muted); text-decoration: underline; font-size: 12px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Raumklima <small>TIMMERFLOTTE über ESP32 · ohne Hub</small></h1>
+  <h1>Raumklima <small>IKEA-Sensoren über ESP32 · ohne Hub</small></h1>
   <span class="chip" id="threadChip"><span class="dot"></span><span>Thread …</span></span>
 </header>
 
@@ -110,13 +119,19 @@
 
   <section class="card add">
     <h2>Sensor hinzufügen</h2>
-    <p>Batterien einlegen (der Sensor ist dann 15 Minuten im Pairing-Modus) und den Code aus der Anleitung eingeben –
-       entweder den 11-stelligen Zahlencode oder den Inhalt des QR-Codes (<code>MT:…</code>).
-       Ein Sensor, der schon mit DIRIGERA, Home Assistant o. Ä. verbunden war, muss vorher zurückgesetzt werden.</p>
+    <p>Sensortyp wählen, Batterien einlegen (die weiße LED im Batteriefach pulsiert dann 15 Minuten) und den Code
+       des Sensors eingeben – den 11-stelligen Zahlencode oder den QR-Inhalt (<code>MT:…</code>). War der Sensor schon
+       irgendwo verbunden: Systemtaste im Batteriefach 10 Sekunden halten (Werksreset).</p>
     <form class="form" id="pairForm" autocomplete="off">
+      <select id="ptype">
+        <option value="climate">TIMMERFLOTTE – Temperatur/Feuchte</option>
+        <option value="contact">MYGGBETT – Tür/Fenster</option>
+        <option value="leak">KLIPPBOK – Wasser</option>
+      </select>
       <input id="code" placeholder="1234-567-8901 oder MT:Y.K90…" required>
       <input id="pname" placeholder="Name, z. B. Bad" maxlength="23">
       <button class="primary" id="pairBtn" type="submit">Verbinden</button>
+      <button type="button" id="pairCancel" hidden>Abbrechen</button>
     </form>
     <div class="msg" id="pairMsg"><span class="spinner"></span><span></span></div>
   </section>
@@ -143,6 +158,8 @@
       <label><input type="checkbox" id="al_batt_on"> Batterie unter <input type="number" id="al_batt_low" step="5"> %</label>
       <label><input type="checkbox" id="al_offline_on"> Sensor stumm seit <input type="number" id="al_offline_h" step="0.5"> h</label>
       <label>Erinnerung alle <input type="number" id="al_repeat_h" step="1" min="0"> h (0 = nie)</label>
+      <label><input type="checkbox" id="al_leak_on"> Wasser erkannt (KLIPPBOK) – sofort</label>
+      <label><input type="checkbox" id="al_door_on"> Tür/Fenster (MYGGBETT) offen länger als <input type="number" id="al_door_min" step="1" min="1"> min</label>
       <label><input type="checkbox" id="al_clear_mail"> Entwarnung senden, wenn vorbei</label>
     </div>
     <div class="al-row">
@@ -150,6 +167,19 @@
       <button id="alTest">Testmail senden</button>
     </div>
     <div class="msg show" id="alMsg"><span></span></div>
+  </details>
+
+  <details class="card add" id="fwBox">
+    <summary>Firmware-Update <span id="fwVer" class="chip" style="margin-left:8px;font-weight:400">…</span></summary>
+    <p class="al-hint" style="margin-top:10px">Neue Version (<code>timmerflotte_bridge.bin</code> aus dem Release) auswählen
+      und hochladen. WLAN, Sensoren und Einstellungen bleiben erhalten. Startet die neue Version nicht richtig,
+      kehrt die Bridge beim nächsten Neustart automatisch zur bisherigen Version zurück.</p>
+    <div class="fw-row">
+      <input type="file" id="fwFile" accept=".bin">
+      <button class="primary" id="fwBtn">Hochladen &amp; installieren</button>
+    </div>
+    <div class="progress" id="fwProg"><div></div></div>
+    <div class="msg" id="fwMsg"><span class="spinner"></span><span></span></div>
   </details>
 
   <section class="card auth" id="authBox" hidden>
@@ -307,12 +337,33 @@ function renderSensors(sensors) {
     $(".status .dot", card).className = "dot " + cls;
     $(".st", card).textContent = txt;
     card.classList.toggle("offline", s.status !== "active");
+    $(".bat", card).textContent = "Batterie " + battery(s.battery);
+    $(".age", card).textContent = ago(s.age_s);
+    if (s.type === "contact" || s.type === "leak") {
+      let label = "–", color = "var(--muted)", alarm = false;
+      if (s.state != null) {
+        if (s.type === "contact") {
+          label = s.state ? "Geschlossen" : "Offen";
+          color = s.state ? "var(--ok)" : "var(--warn)";
+        } else {
+          label = s.state ? "Wasser erkannt!" : "Trocken";
+          color = s.state ? "var(--bad)" : "var(--ok)";
+          alarm = s.state;
+        }
+      }
+      const since = s.state_age_s != null ? ago(s.state_age_s).replace("vor ", "seit ").replace("gerade eben", "gerade eben geändert") : "";
+      $(".temp", card).innerHTML = `<div class="bstate" style="color:${color}">${label}<small>${since}</small></div>`;
+      $(".hum", card).innerHTML = "";
+      $(".cmf", card).innerHTML = "";
+      $(".chart", card).style.display = "none";
+      card.classList.toggle("alarm", alarm);
+      card.querySelectorAll('[data-act="csv"]').forEach(b => b.hidden = true);
+      continue;
+    }
     $(".temp", card).innerHTML = s.temp == null ? "–" : fmt(s.temp) + "<sup>°C</sup>";
     $(".hum", card).innerHTML = (s.hum == null ? "–" : fmt(s.hum, 0) + " %") + "<small>Luftfeuchte</small>";
     const c = comfort(s.hum);
     $(".cmf", card).innerHTML = c ? `<span class="comfort" style="--c:${c[1]}">${c[0]}</span>` : "";
-    $(".bat", card).textContent = "Batterie " + battery(s.battery);
-    $(".age", card).textContent = ago(s.age_s);
     $(".chart", card).innerHTML = chartHtml(s.id);
   }
 }
@@ -331,6 +382,7 @@ function renderPairing(p) {
   const box = $("#pairMsg"), btn = $("#pairBtn");
   const running = p.state === "running";
   btn.disabled = running;
+  $("#pairCancel").hidden = !running;
   if (p.state === "idle") { box.className = "msg"; lastPairState = p.state; return; }
   box.className = "msg show" + (p.state === "failed" ? " err" : p.state === "ok" ? " ok" : "");
   $(".spinner", box).style.display = running ? "" : "none";
@@ -399,10 +451,15 @@ grid.addEventListener("click", async ev => {
 });
 document.addEventListener("click", () => document.querySelectorAll(".menu-pop.open").forEach(p => p.classList.remove("open")));
 
+$("#pairCancel").addEventListener("click", async () => {
+  try { await api("/api/pair/cancel", {}); } catch (e) { /* ignorieren */ }
+  refresh();
+});
+
 $("#pairForm").addEventListener("submit", async ev => {
   ev.preventDefault();
   try {
-    await api("/api/pair", { code: $("#code").value.trim(), name: $("#pname").value.trim() });
+    await api("/api/pair", { code: $("#code").value.trim(), name: $("#pname").value.trim(), type: $("#ptype").value });
     renderPairing({ state: "running", msg: "Suche Sensor per Bluetooth …" });
     lastPairState = "running";
   } catch (e) {
@@ -446,8 +503,8 @@ $("#authForm").addEventListener("submit", async ev => {
 });
 
 const AL_TEXT = ["host", "user", "from", "to"];
-const AL_NUM = ["port", "hum_high", "hum_low", "temp_high", "temp_low", "delay_min", "batt_low", "offline_h", "repeat_h"];
-const AL_BOOL = ["enabled", "hum_high_on", "hum_low_on", "temp_high_on", "temp_low_on", "batt_on", "offline_on", "clear_mail"];
+const AL_NUM = ["port", "hum_high", "hum_low", "temp_high", "temp_low", "delay_min", "batt_low", "offline_h", "repeat_h", "door_min"];
+const AL_BOOL = ["enabled", "hum_high_on", "hum_low_on", "temp_high_on", "temp_low_on", "batt_on", "offline_on", "clear_mail", "leak_on", "door_on"];
 
 function alStatus(c) {
   $("#alState").textContent = c.enabled ? "aktiv" : "aus";
@@ -496,6 +553,64 @@ $("#alTest").addEventListener("click", async () => {
   } catch (e) { $("#alMsg").className = "msg show err"; $("#alMsg span").textContent = e.message; }
 });
 
+function fwMsg(text, cls, spin) {
+  const m = $("#fwMsg");
+  m.className = "msg show " + (cls || "");
+  $(".spinner", m).style.display = spin ? "" : "none";
+  $("span:last-child", m).textContent = text;
+}
+
+async function loadVersion() {
+  try {
+    const v = await api("/api/version");
+    $("#fwVer").textContent = "Version " + v.version;
+    $("#fwVer").title = `gebaut ${v.built} · ESP-IDF ${v.idf} · Slot ${v.partition}`;
+    if (!v.ota) fwMsg("Diese Installation hat noch keinen Update-Platz – einmalig per USB flashen.", "err");
+    return v;
+  } catch (e) { return null; }
+}
+
+$("#fwBtn").addEventListener("click", () => {
+  const f = $("#fwFile").files[0];
+  if (!f) return fwMsg("Bitte zuerst die Datei timmerflotte_bridge.bin auswählen.", "err");
+  if (!/\.bin$/i.test(f.name)) return fwMsg("Bitte eine .bin-Datei wählen.", "err");
+  const before = $("#fwVer").textContent;
+  const xhr = new XMLHttpRequest();
+  const bar = $("#fwProg > div");
+  $("#fwProg").style.display = "block";
+  $("#fwBtn").disabled = true;
+  fwMsg("Wird hochgeladen …", "", true);
+  xhr.upload.onprogress = e => { if (e.lengthComputable) bar.style.width = (100 * e.loaded / e.total).toFixed(0) + "%"; };
+  xhr.onload = () => {
+    let r = {};
+    try { r = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status !== 200) {
+      $("#fwBtn").disabled = false;
+      return fwMsg(r.error || ("Fehler " + xhr.status), "err");
+    }
+    bar.style.width = "100%";
+    fwMsg("Installiert. Die Bridge startet neu – bitte etwa 30 Sekunden warten …", "", true);
+    let tries = 0;
+    const poll = setInterval(async () => {
+      tries++;
+      const v = await loadVersion();
+      if (v && tries > 2) {
+        clearInterval(poll);
+        fwMsg("Fertig – jetzt läuft Version " + v.version + ".", "ok");
+        setTimeout(() => location.reload(), 2000);
+      } else if (tries > 45) {
+        clearInterval(poll);
+        fwMsg("Die Bridge meldet sich nicht zurück. Seite in einer Minute neu laden.", "err");
+      }
+    }, 2000);
+  };
+  xhr.onerror = () => { $("#fwBtn").disabled = false; fwMsg("Verbindung abgebrochen.", "err"); };
+  xhr.open("POST", "/api/update");
+  xhr.setRequestHeader("Content-Type", "application/octet-stream");
+  xhr.send(f);
+});
+
+loadVersion();
 loadAlerts(true);
 loadAuth();
 refresh();

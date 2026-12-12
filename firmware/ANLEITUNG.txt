@@ -1,17 +1,13 @@
-TIMMERFLOTTE-Bridge – fertige Firmware fuer ESP32-S3-N8R2 + ESP32-H2 (H2 hat bereits RCP-Firmware)
+TIMMERFLOTTE-Bridge v1.3.0
 
-PY = C:\Espressif\tools\python\v5.4.5\venv\Scripts\python.exe
-(in PowerShell z. B.:  $PY = "C:\Espressif\tools\python\v5.4.5\venv\Scripts\python.exe")
+A) EINMALIG PER USB (Umstieg auf die Version mit Web-Update)
+   WLAN, Sensoren und Einstellungen bleiben erhalten (kein erase_flash!).
+   Nur der Verlauf (Woche/Monat/Jahr) beginnt neu, weil der Speicher neu aufgeteilt wird.
+   Arduino IDE schliessen, PowerShell in diesem Ordner:
+   C:\Espressif\tools\python\v5.4.5\venv\Scripts\python.exe -m esptool --chip esp32s3 -p COM12 -b 460800 write_flash "@flash_args"
 
-UPDATE (WLAN, Sensoren und Passwort bleiben erhalten – KEIN erase_flash!)
-   cd <dieser Ordner>
-   & $PY -m esptool --chip esp32s3 -p COM12 -b 460800 write_flash "@flash_args"
+B) AB JETZT: UPDATE IM BROWSER
+   Weboberflaeche -> "Firmware-Update" aufklappen -> timmerflotte_bridge.bin waehlen -> "Hochladen & installieren".
+   Startet eine neue Version nicht richtig, springt die Bridge beim naechsten Neustart zur alten zurueck.
 
-ERSTINSTALLATION (loescht alles)
-   & $PY -m esptool --chip esp32s3 -p COM12 erase_flash
-   & $PY -m esptool --chip esp32s3 -p COM12 -b 460800 write_flash "@flash_args"
-   WLAN: Serieller Monitor (115200, "Neue Zeile"):  matter esp wifi connect "WLAN-Name" "Passwort"
-
-PASSWORT DER WEBOBERFLAECHE VERGESSEN
-   Serieller Monitor:  webpass            (Schutz entfernen)
-   oder               webpass admin NeuesPasswort
+PASSWORT VERGESSEN: Serieller Monitor -> webpass   (Schutz entfernen)

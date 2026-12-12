@@ -15,6 +15,7 @@
 #include <esp_netif.h>
 #include <esp_netif_sntp.h>
 #include <time.h>
+#include <esp_ota_ops.h>
 #include <esp_wifi.h>
 #include <nvs_flash.h>
 
@@ -79,7 +80,11 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
                 esp_netif_sntp_init(&sntp);
                 s_sntp_started = true;
             }
-            web_server_start();
+            if (web_server_start() == ESP_OK) {
+                // Neue Firmware läuft und die Weboberfläche ist erreichbar: Update bestätigen
+                // (sonst springt der Bootloader beim nächsten Neustart zur alten Version zurück).
+                esp_ota_mark_app_valid_cancel_rollback();
+            }
             log_ip_address();
         }
         break;

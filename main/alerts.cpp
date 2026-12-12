@@ -57,9 +57,12 @@ struct cfg_t {
     double offline_h;
     double repeat_h;
     bool clear_mail;
+    bool leak_on;      // KLIPPBOK: Wasser erkannt -> sofort
+    bool door_on;      // MYGGBETT: länger offen als door_min
+    int door_min;
 };
 
-enum rule_t { R_HUM_HIGH, R_HUM_LOW, R_TEMP_HIGH, R_TEMP_LOW, R_BATT, R_OFFLINE, R_COUNT };
+enum rule_t { R_HUM_HIGH, R_HUM_LOW, R_TEMP_HIGH, R_TEMP_LOW, R_BATT, R_OFFLINE, R_LEAK, R_DOOR, R_COUNT };
 
 struct rstate_t {
     int64_t since_s;
@@ -99,6 +102,9 @@ void set_defaults(cfg_t &c)
     c.offline_h = 2;
     c.repeat_h = 12;
     c.clear_mail = true;
+    c.leak_on = true;
+    c.door_on = false;
+    c.door_min = 10;
 }
 
 /* ------------------------------------------------------ JSON <-> cfg */
@@ -161,6 +167,9 @@ void cfg_from_json(cJSON *o, cfg_t &c, bool with_pass)
     get_num(o, "offline_h", c.offline_h);
     get_num(o, "repeat_h", c.repeat_h);
     get_bool(o, "clear_mail", c.clear_mail);
+    get_bool(o, "leak_on", c.leak_on);
+    get_bool(o, "door_on", c.door_on);
+    get_int(o, "door_min", c.door_min);
 }
 
 cJSON *cfg_to_json(const cfg_t &c, bool with_pass)
@@ -192,6 +201,9 @@ cJSON *cfg_to_json(const cfg_t &c, bool with_pass)
     cJSON_AddNumberToObject(o, "offline_h", c.offline_h);
     cJSON_AddNumberToObject(o, "repeat_h", c.repeat_h);
     cJSON_AddBoolToObject(o, "clear_mail", c.clear_mail);
+    cJSON_AddBoolToObject(o, "leak_on", c.leak_on);
+    cJSON_AddBoolToObject(o, "door_on", c.door_on);
+    cJSON_AddNumberToObject(o, "door_min", c.door_min);
     return o;
 }
 
@@ -554,6 +566,25 @@ void evaluate(const cfg_t &c)
                 what = "Batterie schwach";
                 hint = "Bitte 2 neue AAA-Batterien einlegen.";
                 break;
+            case R_LEAK:
+                on = c.leak_on && s.type == TF_TYPE_LEAK;
+                cond = s.bool_valid && s.bool_state;
+                clear = s.bool_valid && !s.bool_state;
+                strlcpy(val, "Wasser erkannt", sizeof(val));
+                strlcpy(lim, "trocken", sizeof(lim));
+                what = "WASSER ERKANNT";
+                hint = "Bitte sofort nachsehen und Wasserzufuhr ggf. abstellen.";
+                break;
+            case R_DOOR:
+                on = c.door_on && s.type == TF_TYPE_CONTACT;
+                cond = s.bool_valid && !s.bool_state;
+                clear = s.bool_valid && s.bool_state;
+                delay = c.door_min * 60;
+                fmt_num(val, sizeof(val), s.bool_age_s / 60.0, 0);
+                fmt_num(lim, sizeof(lim), c.door_min, 0);
+                what = "Tür/Fenster offen";
+                hint = "Heizung läuft eventuell umsonst – bitte schließen.";
+                break;
             case R_OFFLINE:
                 on = c.offline_on;
                 cond = s.age_s >= 0 && s.age_s > static_cast<int64_t>(c.offline_h * 3600);
@@ -570,7 +601,7 @@ void evaluate(const cfg_t &c)
                 continue;
             }
             const bool unit_pct = r == R_HUM_HIGH || r == R_HUM_LOW || r == R_BATT;
-            const char *unit = unit_pct ? " %" : (r == R_OFFLINE ? " h" : " °C");
+            const char *unit = unit_pct ? " %" : r == R_OFFLINE ? " h" : r == R_DOOR ? " min" : r == R_LEAK ? "" : " °C";
             mail_t m;
             bool send = false;
             if (!st.active) {

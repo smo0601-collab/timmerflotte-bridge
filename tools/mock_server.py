@@ -21,13 +21,15 @@ START = time.time()
 sensors = {
     "1001": {"name": "Wohnzimmer", "base_t": 21.4, "base_h": 46.0, "battery": 92.5, "online": True},
     "1002": {"name": "Bad", "base_t": 22.8, "base_h": 66.0, "battery": 18.0, "online": True},
+    "1003": {"name": "Balkontür", "type": "contact", "state": False, "battery": 80.0, "online": True},
+    "1004": {"name": "Waschmaschine", "type": "leak", "state": False, "battery": 95.0, "online": True},
 }
 pairing = {"state": "idle", "msg": "", "until": 0, "name": "", "ok": True}
 next_id = 0x1003
 auth = {"set": False}
 alerts = {"enabled": False, "host": "", "port": 465, "user": "", "pass_set": False, "from": "", "to": "",
           "hum_high_on": True, "hum_high": 65, "hum_low_on": False, "hum_low": 35, "temp_high_on": False,
-          "temp_high": 28, "temp_low_on": False, "temp_low": 12, "delay_min": 30, "batt_on": True, "batt_low": 15,
+          "temp_high": 28, "temp_low_on": False, "temp_low": 12, "delay_min": 30, "leak_on": True, "door_on": False, "door_min": 10, "batt_on": True, "batt_low": 15,
           "offline_on": True, "offline_h": 2, "repeat_h": 12, "clear_mail": True,
           "status": "Noch keine Mail versendet."}
 
@@ -56,15 +58,21 @@ def state():
         "uptime_s": int(now - START) + 7200,
         "thread": {"ready": True, "role": "leader", "name": "TimmerflotteESP", "channel": 15, "panid": "0x3A7C"},
         "pairing": {"state": pairing["state"], "msg": pairing["msg"]},
-        "sensors": [
-            {"id": sid, "name": s["name"],
-             "temp": value(s, "t", now) if s["online"] else None,
-             "hum": value(s, "h", now) if s["online"] else None,
-             "battery": s["battery"], "age_s": random.randint(5, 200),
-             "status": "active" if s["online"] else "offline"}
-            for sid, s in sensors.items()
-        ],
+        "sensors": [sensor_json(sid, s, now) for sid, s in sensors.items()],
     }
+
+
+def sensor_json(sid, s, now):
+    t = s.get("type", "climate")
+    o = {"id": sid, "name": s["name"], "type": t, "battery": s["battery"], "age_s": random.randint(5, 200),
+         "status": "active" if s["online"] else "offline", "temp": None, "hum": None, "state": None}
+    if t == "climate":
+        o["temp"] = value(s, "t", now)
+        o["hum"] = value(s, "h", now)
+    else:
+        o["state"] = s["state"]
+        o["state_age_s"] = 754
+    return o
 
 
 def history(sid, rng="day"):
@@ -95,6 +103,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/state":
             self.send(200, state())
+        elif url.path == "/api/version":
+            self.send(200, {"version": "1.1.0", "built": "Dec 12 2026 18:40:00", "idf": "v5.4.5",
+                            "partition": "ota_0", "ota": True})
         elif url.path == "/api/alerts":
             self.send(200, alerts)
         elif url.path == "/api/export.csv":
@@ -114,8 +125,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
-        body = json.loads(self.rfile.read(length) or b"{}")
         path = urlparse(self.path).path
+        if path == "/api/update":
+            data = self.rfile.read(length)
+            if len(data) < 100 * 1024:
+                return self.send(400, {"ok": False, "error": "Datei hat nicht die Größe einer Bridge-Firmware."})
+            return self.send(200, {"ok": True})
+        body = json.loads(self.rfile.read(length) or b"{}")
         if path == "/api/alerts":
             if body.get("enabled") and not (body.get("host") and body.get("from") and body.get("to")):
                 return self.send(400, {"ok": False, "error": "Zum Aktivieren bitte Server, Absender und Empfänger ausfüllen."})
@@ -132,6 +148,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"ok": False, "error": "Benutzername ohne ':' und Passwort mit 6–64 Zeichen angeben."})
             auth["set"] = True
             return self.send(200, {"ok": True})
+        if path == "/api/pair/cancel":
+            if pairing["state"] == "running":
+                pairing.update(state="failed", msg="Abgebrochen.")
+            return self.send(200, {"ok": True})
         if path == "/api/pair":
             code = "".join(c for c in body.get("code", "") if c.isalnum() or c in ":.-")
             digits = "".join(c for c in code if c.isdigit())
@@ -140,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
                                                              "oder QR-Inhalt „MT:…“."})
             if pairing["state"] == "running":
                 return self.send(400, {"ok": False, "error": "Es läuft bereits ein Pairing."})
-            pairing.update(state="running", msg="Suche Sensor per Bluetooth …", until=time.time() + 8,
+            pairing.update(state="running", msg="Suche Sensor per Bluetooth …", until=time.time() + 20,
                            name=body.get("name") or f"Sensor {len(sensors) + 1}", ok=digits != "0" * 11)
             return self.send(200, {"ok": True})
         sid = body.get("node", "")

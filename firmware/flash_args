@@ -1,5 +1,6 @@
 --flash_mode dio --flash_freq 80m --flash_size 8MB
 0x0 bootloader.bin
 0x8000 partition-table.bin
-0x10000 timmerflotte_bridge.bin
-0x510000 paa_cert.bin
+0x10000 ota_data_initial.bin
+0x20000 timmerflotte_bridge.bin
+0x680000 paa_cert.bin

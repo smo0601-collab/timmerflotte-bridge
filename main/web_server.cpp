@@ -342,6 +342,19 @@ static esp_err_t alerts_post(httpd_req_t *req)
     return send_json(req, "200 OK", "{\"ok\":true}");
 }
 
+static esp_err_t hook_test_post(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    char query[16] = {0}, on[4] = "1";
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+        httpd_query_key_value(query, "on", on, sizeof(on));
+    }
+    alerts_test_hook(on[0] == '1');
+    return send_json(req, "200 OK", "{\"ok\":true}");
+}
+
 static esp_err_t alerts_test_post(httpd_req_t *req)
 {
     if (!web_auth_check(req)) {
@@ -498,7 +511,7 @@ esp_err_t web_server_start()
         return ESP_OK;
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 20;
+    config.max_uri_handlers = 22;
     config.recv_wait_timeout = 15;
     config.stack_size = 10240;
     config.lru_purge_enable = true;
@@ -523,6 +536,7 @@ esp_err_t web_server_start()
         {"/api/alerts", HTTP_GET, alerts_get, nullptr},
         {"/api/alerts", HTTP_POST, alerts_post, nullptr},
         {"/api/alerts/test", HTTP_POST, alerts_test_post, nullptr},
+        {"/api/alerts/hooktest", HTTP_POST, hook_test_post, nullptr},
         {"/api/version", HTTP_GET, version_get, nullptr},
         {"/api/update", HTTP_POST, update_post, nullptr},
         {"/api/password", HTTP_POST, password_post, nullptr},

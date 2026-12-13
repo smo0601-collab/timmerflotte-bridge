@@ -12,13 +12,17 @@
 #include "alerts.h"
 #include "sensor_manager.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #include <cJSON.h>
 #include <esp_crt_bundle.h>
+#include <esp_http_client.h>
+#include <mdns.h>
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_timer.h>
@@ -60,6 +64,10 @@ struct cfg_t {
     bool leak_on;      // KLIPPBOK: Wasser erkannt -> sofort
     bool door_on;      // MYGGBETT: länger offen als door_min
     int door_min;
+    // Aktion bei Alarm: URLs (eine pro Zeile), z. B. Wordclock /api/extra?n=ALARM&on=1
+    char hook_on[600];
+    char hook_off[300];
+    int hook_mask;     // Bit je Regel (rule_t), Standard: nur Wasser
 };
 
 enum rule_t { R_HUM_HIGH, R_HUM_LOW, R_TEMP_HIGH, R_TEMP_LOW, R_BATT, R_OFFLINE, R_LEAK, R_DOOR, R_COUNT };
@@ -105,6 +113,7 @@ void set_defaults(cfg_t &c)
     c.leak_on = true;
     c.door_on = false;
     c.door_min = 10;
+    c.hook_mask = 1 << 6; // R_LEAK
 }
 
 /* ------------------------------------------------------ JSON <-> cfg */
@@ -170,6 +179,9 @@ void cfg_from_json(cJSON *o, cfg_t &c, bool with_pass)
     get_bool(o, "leak_on", c.leak_on);
     get_bool(o, "door_on", c.door_on);
     get_int(o, "door_min", c.door_min);
+    get_str(o, "hook_on", c.hook_on, sizeof(c.hook_on));
+    get_str(o, "hook_off", c.hook_off, sizeof(c.hook_off));
+    get_int(o, "hook_mask", c.hook_mask);
 }
 
 cJSON *cfg_to_json(const cfg_t &c, bool with_pass)
@@ -204,6 +216,9 @@ cJSON *cfg_to_json(const cfg_t &c, bool with_pass)
     cJSON_AddBoolToObject(o, "leak_on", c.leak_on);
     cJSON_AddBoolToObject(o, "door_on", c.door_on);
     cJSON_AddNumberToObject(o, "door_min", c.door_min);
+    cJSON_AddStringToObject(o, "hook_on", c.hook_on);
+    cJSON_AddStringToObject(o, "hook_off", c.hook_off);
+    cJSON_AddNumberToObject(o, "hook_mask", c.hook_mask);
     return o;
 }
 
@@ -487,6 +502,154 @@ void fmt_num(char *out, size_t len, double v, int decimals)
     }
 }
 
+/* ------------------------------------------------- Aktion bei Alarm */
+
+bool s_hook_active = false;
+int64_t s_hook_last_s = 0;
+char s_hook_status[160] = "";
+
+void url_encode(const char *in, char *out, size_t len)
+{
+    static const char *hex = "0123456789ABCDEF";
+    size_t o = 0;
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(in); *p && o + 4 < len; p++) {
+        if (isalnum(*p) || *p == '-' || *p == '_' || *p == '.' || *p == '~') {
+            out[o++] = *p;
+        } else {
+            out[o++] = '%';
+            out[o++] = hex[*p >> 4];
+            out[o++] = hex[*p & 15];
+        }
+    }
+    out[o] = 0;
+}
+
+/* Ersetzt {name} und {what} (URL-kodiert). */
+void expand(const char *tpl, const char *name, const char *what, char *out, size_t len)
+{
+    char en[96], ew[96];
+    url_encode(name, en, sizeof(en));
+    url_encode(what, ew, sizeof(ew));
+    size_t o = 0;
+    for (const char *p = tpl; *p && o + 1 < len;) {
+        const char *rep = nullptr;
+        if (strncmp(p, "{name}", 6) == 0) {
+            rep = en;
+            p += 6;
+        } else if (strncmp(p, "{what}", 6) == 0) {
+            rep = ew;
+            p += 6;
+        }
+        if (rep) {
+            for (; *rep && o + 1 < len; rep++) out[o++] = *rep;
+        } else {
+            out[o++] = *p++;
+        }
+    }
+    out[o] = 0;
+}
+
+/* Ruft eine URL per HTTP GET auf; "xyz.local" wird per mDNS aufgelöst. */
+int http_get(const char *url_in, char *err, size_t err_len)
+{
+    char url[512];
+    strlcpy(url, url_in, sizeof(url));
+    // Host herausschneiden: http://[user:pass@]host[:port]/...
+    const char *hs = strstr(url, "://");
+    hs = hs ? hs + 3 : url;
+    const char *at = strchr(hs, '@');
+    const char *slash = strchr(hs, '/');
+    if (at && (!slash || at < slash)) {
+        hs = at + 1;
+    }
+    size_t hl = strcspn(hs, ":/?");
+    if (hl > 6 && hl < 64 && strncasecmp(hs + hl - 6, ".local", 6) == 0) {
+        char host[64];
+        memcpy(host, hs, hl - 6);
+        host[hl - 6] = 0;
+        esp_ip4_addr_t addr = {};
+        if (mdns_query_a(host, 3000, &addr) != ESP_OK) {
+            snprintf(err, err_len, "%.*s nicht gefunden (mDNS) – IP-Adresse eintragen", static_cast<int>(hl), hs);
+            return -1;
+        }
+        char ip[16], rebuilt[512];
+        snprintf(ip, sizeof(ip), IPSTR, IP2STR(&addr));
+        snprintf(rebuilt, sizeof(rebuilt), "%.*s%s%s", static_cast<int>(hs - url), url, ip, hs + hl);
+        strlcpy(url, rebuilt, sizeof(url));
+    }
+    esp_http_client_config_t cfg = {};
+    cfg.url = url;
+    cfg.timeout_ms = 6000;
+    cfg.method = HTTP_METHOD_GET;
+    if (at && (!slash || at < slash)) {
+        cfg.auth_type = HTTP_AUTH_TYPE_BASIC;
+    }
+    if (strncmp(url, "https://", 8) == 0) {
+        cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    }
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) {
+        snprintf(err, err_len, "Ungültige Adresse");
+        return -1;
+    }
+    esp_err_t e = esp_http_client_perform(h);
+    int status = e == ESP_OK ? esp_http_client_get_status_code(h) : -1;
+    if (e != ESP_OK) {
+        snprintf(err, err_len, "keine Verbindung (%s)", esp_err_to_name(e));
+    } else if (status >= 300) {
+        snprintf(err, err_len, "Antwort %d%s", status, status == 401 ? " – Passwort in der Adresse angeben" : "");
+    }
+    esp_http_client_cleanup(h);
+    return status;
+}
+
+/* Alle URLs (eine pro Zeile) aufrufen. */
+void run_hooks(const char *list, const char *name, const char *what, const char *label)
+{
+    char line[512], url[512], err[120];
+    int ok = 0, fail = 0;
+    err[0] = 0;
+    const char *p = list;
+    while (*p) {
+        size_t n = strcspn(p, "\r\n");
+        if (n > 0 && n < sizeof(line)) {
+            memcpy(line, p, n);
+            line[n] = 0;
+            char *start = line;
+            while (*start == ' ') start++;
+            if (*start) {
+                expand(start, name, what, url, sizeof(url));
+                char e[120] = "";
+                const int st = http_get(url, e, sizeof(e));
+                if (st >= 200 && st < 300) {
+                    ok++;
+                } else {
+                    fail++;
+                    strlcpy(err, e, sizeof(err));
+                }
+            }
+        }
+        p += n;
+        while (*p == '\r' || *p == '\n') p++;
+    }
+    if (ok + fail == 0) {
+        return;
+    }
+    char when[32];
+    time_t now = time(nullptr);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(when, sizeof(when), "%d.%m. %H:%M", &tm);
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    if (fail == 0) {
+        snprintf(s_hook_status, sizeof(s_hook_status), "%s – %s: %d Adresse(n) OK", when, label, ok);
+    } else {
+        snprintf(s_hook_status, sizeof(s_hook_status), "%s – %s: FEHLER %s", when, label, err);
+    }
+    xSemaphoreGive(s_mtx);
+    ESP_LOGI(TAG, "Aktion %s: %d OK, %d Fehler %s", label, ok, fail, err);
+}
+
 void evaluate(const cfg_t &c)
 {
     tf_snapshot_t snap[TF_MAX_NODES];
@@ -506,6 +669,9 @@ void evaluate(const cfg_t &c)
         }
     }
 
+    const char *hook_name = nullptr;
+    const char *hook_what = nullptr;
+    char hook_name_buf[TF_NAME_LEN] = "";
     for (int i = 0; i < count; i++) {
         const tf_snapshot_t &s = snap[i];
         nstate_t *ns = state_for(s.node_id);
@@ -644,10 +810,28 @@ void evaluate(const cfg_t &c)
                          "Alle Werte: %s\n\n-- \nTIMMERFLOTTE-Bridge",
                          s.name, what, val, unit, lim, unit, hint, url);
             }
-            if (send) {
+            if (send && c.enabled) {
                 send_and_log(c, m);
             }
+            if (st.active && (c.hook_mask & (1 << r)) && !hook_name) {
+                strlcpy(hook_name_buf, s.name, sizeof(hook_name_buf));
+                hook_name = hook_name_buf;
+                hook_what = what;
+            }
         }
+    }
+
+    // Aktion bei Alarm: an (und alle 10 min wiederholen, falls das Ziel neu gestartet ist), aus bei Ende
+    const int64_t now_s = esp_timer_get_time() / 1000000;
+    if (hook_name) {
+        if (!s_hook_active || now_s - s_hook_last_s >= 600) {
+            run_hooks(c.hook_on, hook_name, hook_what, "Alarm-Aktion");
+            s_hook_active = true;
+            s_hook_last_s = now_s;
+        }
+    } else if (s_hook_active) {
+        run_hooks(c.hook_off, "", "", "Entwarnungs-Aktion");
+        s_hook_active = false;
     }
 }
 
@@ -655,8 +839,10 @@ void alerts_task(void *)
 {
     vTaskDelay(pdMS_TO_TICKS(60000)); // Sensoren nach dem Start erst einmal melden lassen
     while (true) {
-        const bool test = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(60000)) > 0;
-        cfg_t c;
+        uint32_t bits = 0;
+        xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(60000));
+        const bool test = bits & 1;
+        static cfg_t c;
         xSemaphoreTake(s_mtx, portMAX_DELAY);
         c = s_cfg;
         xSemaphoreGive(s_mtx);
@@ -672,7 +858,15 @@ void alerts_task(void *)
             send_and_log(c, m);
             continue;
         }
-        if (c.enabled) {
+        if (bits & 2) {
+            run_hooks(c.hook_on, "Test", "Test", "Test Alarm-Aktion");
+            continue;
+        }
+        if (bits & 4) {
+            run_hooks(c.hook_off, "", "", "Test Entwarnung");
+            continue;
+        }
+        if (c.enabled || c.hook_on[0] || c.hook_off[0]) {
             evaluate(c);
         }
     }
@@ -693,6 +887,7 @@ char *alerts_config_json()
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     cJSON *o = cfg_to_json(s_cfg, false);
     cJSON_AddStringToObject(o, "status", s_status);
+    cJSON_AddStringToObject(o, "hook_status", s_hook_status);
     xSemaphoreGive(s_mtx);
     char *s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
@@ -740,6 +935,13 @@ esp_err_t alerts_save_json(const char *json, char *err, size_t err_len)
 void alerts_send_test()
 {
     if (s_task) {
-        xTaskNotifyGive(s_task);
+        xTaskNotify(s_task, 1, eSetBits);
+    }
+}
+
+void alerts_test_hook(bool on)
+{
+    if (s_task) {
+        xTaskNotify(s_task, on ? 2 : 4, eSetBits);
     }
 }

@@ -29,7 +29,7 @@ next_id = 0x1003
 auth = {"set": False}
 alerts = {"enabled": False, "host": "", "port": 465, "user": "", "pass_set": False, "from": "", "to": "",
           "hum_high_on": True, "hum_high": 65, "hum_low_on": False, "hum_low": 35, "temp_high_on": False,
-          "temp_high": 28, "temp_low_on": False, "temp_low": 12, "delay_min": 30, "leak_on": True, "door_on": False, "door_min": 10, "batt_on": True, "batt_low": 15,
+          "temp_high": 28, "temp_low_on": False, "temp_low": 12, "delay_min": 30, "leak_on": True, "door_on": False, "door_min": 10, "hook_on": "", "hook_off": "", "hook_mask": 64, "hook_status": "", "batt_on": True, "batt_low": 15,
           "offline_on": True, "offline_h": 2, "repeat_h": 12, "clear_mail": True,
           "status": "Noch keine Mail versendet."}
 
@@ -138,6 +138,9 @@ class Handler(BaseHTTPRequestHandler):
             pw = body.pop("pass", "")
             alerts.update(body)
             alerts["pass_set"] = alerts["pass_set"] or bool(pw)
+            return self.send(200, {"ok": True})
+        if path == "/api/alerts/hooktest":
+            alerts["hook_status"] = "13.12. 09:10 – Test Alarm-Aktion: 2 Adresse(n) OK"
             return self.send(200, {"ok": True})
         if path == "/api/alerts/test":
             alerts["status"] = "03.12. 19:58 – gesendet: Testmail der TIMMERFLOTTE-Bridge" if alerts["host"] else \

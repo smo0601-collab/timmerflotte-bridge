@@ -13,3 +13,6 @@ esp_err_t alerts_save_json(const char *json, char *err, size_t err_len);
 
 /** Löst eine Testmail aus (asynchron, Ergebnis über alerts_config_json -> "status"). */
 void alerts_send_test();
+
+/** Testet die „Aktion bei Alarm“: on = Alarm-URLs, sonst Entwarnungs-URLs. */
+void alerts_test_hook(bool on);

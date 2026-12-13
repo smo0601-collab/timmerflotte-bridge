@@ -21,6 +21,7 @@ Sensor ──Thread──► ESP32-H2 ──UART──► ESP32-S3 ──WLAN─
 | **KLIPPBOK** | Trocken oder Wasser erkannt (Karte wird rot) |
 | **Verlauf** | 24 h im 5-Minuten-Raster (~14 Tage gespeichert), Woche/Monat/Jahr aus Stundenwerten (~1,4 Jahre), CSV-Export. Alles im Flash, übersteht Updates und Stromausfall. |
 | **E-Mail** | SMTP über SSL/TLS (Port 465): Luftfeuchte/Temperatur mit Mindestdauer, Wasser sofort, Tür zu lange offen, Batterie schwach, Sensor stumm. Mit Erinnerung, Entwarnung und Testmail. |
+| **Aktion bei Alarm** | Ruft bei Alarm/Entwarnung frei wählbare Adressen auf (z. B. [Wordclock](https://github.com/smo0601-collab/Wordclock) zeigt „ALARM“, Shelly/Tasmota-Lampe). Platzhalter `{name}`, `{what}`, Basic-Auth über `http://user:pass@host/…`, `.local`-Namen per mDNS. |
 | **Sicherheit** | Passwortschutz der Oberfläche (HTTP Basic Auth). Vergessen? Konsole: `webpass` |
 | **Updates** | Firmware-Update direkt im Browser, mit automatischem Zurückspringen, falls eine neue Version nicht startet |
 | **Gehäuse** | 3D-Druck mit IKEA-SKÅDIS-Haken, Lichtschacht über der roten LED, M3-verschraubt (`gehaeuse/`) |
@@ -90,7 +91,7 @@ main/app_main.cpp        Start: OTBR, Matter-Controller, WLAN, NTP, Webserver
 main/thread_network.cpp  Thread-Netz anlegen/starten
 main/sensor_manager.cpp  Kopplung, Subscriptions, Sensortypen, Verlauf
 main/history_store.cpp   Ringpuffer im Flash
-main/alerts.cpp          E-Mail-Regeln + SMTP/TLS
+main/alerts.cpp          E-Mail-Regeln + SMTP/TLS + Aktion bei Alarm (HTTP)
 main/web_auth.cpp        Passwortschutz + Konsolenbefehl webpass
 main/web_server.cpp      HTTP-API, Firmware-Update
 main/web/index.html      Weboberfläche

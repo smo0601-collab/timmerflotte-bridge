@@ -69,13 +69,16 @@ static esp_err_t send_error(httpd_req_t *req, const char *status, const char *ms
     return r;
 }
 
-/* Liest den Request-Body als JSON (max. 1 KB). Gibt nullptr bei Fehler zurück. */
+/* Liest den Request-Body als JSON (max. 8 KB). Gibt nullptr bei Fehler zurück. */
 static cJSON *read_json_body(httpd_req_t *req)
 {
-    if (req->content_len == 0 || req->content_len > 2048) {
+    if (req->content_len == 0 || req->content_len > 8192) {
         return nullptr;
     }
-    char buf[2049];
+    char *buf = static_cast<char *>(malloc(req->content_len + 1));
+    if (!buf) {
+        return nullptr;
+    }
     size_t got = 0;
     while (got < req->content_len) {
         int r = httpd_req_recv(req, buf + got, req->content_len - got);
@@ -83,12 +86,15 @@ static cJSON *read_json_body(httpd_req_t *req)
             continue;
         }
         if (r <= 0) {
+            free(buf);
             return nullptr;
         }
         got += r;
     }
     buf[got] = 0;
-    return cJSON_Parse(buf);
+    cJSON *j = cJSON_Parse(buf);
+    free(buf);
+    return j;
 }
 
 static bool parse_node_id(const char *s, uint64_t *out)
@@ -347,11 +353,13 @@ static esp_err_t hook_test_post(httpd_req_t *req)
     if (!web_auth_check(req)) {
         return ESP_OK;
     }
-    char query[16] = {0}, on[4] = "1";
+    char query[80] = {0}, on[4] = "1", node[24] = "", mode[4] = "0";
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         httpd_query_key_value(query, "on", on, sizeof(on));
+        httpd_query_key_value(query, "node", node, sizeof(node));
+        httpd_query_key_value(query, "mode", mode, sizeof(mode));
     }
-    alerts_test_hook(on[0] == '1');
+    alerts_test_hook(on[0] == '1', node[0] ? strtoull(node, nullptr, 16) : 0, atoi(mode));
     return send_json(req, "200 OK", "{\"ok\":true}");
 }
 

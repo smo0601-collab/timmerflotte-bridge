@@ -10,6 +10,7 @@
  */
 #include "sensor_manager.h"
 #include "history_store.h"
+#include "alerts.h"
 #include "thread_network.h"
 
 #include <time.h>
@@ -288,8 +289,12 @@ void on_attribute(uint64_t node_id, const chip::app::ConcreteDataAttributePath &
                     n->bool_change_us = esp_timer_get_time();
                     ESP_LOGI(TAG, "%s: Zustand %s", n->name, v ? "true" : "false");
                 }
+                const bool changed = !n->bool_valid || v != n->bool_state;
                 n->bool_state = v;
                 n->bool_valid = true;
+                if (changed) {
+                    alerts_kick(); // Wasser/Tür sofort melden, nicht erst beim Minutentakt
+                }
             }
         } else if (path.mClusterId == kClusterPowerSource && path.mAttributeId == kAttrBatPercentRemaining) {
             uint8_t v = 0;

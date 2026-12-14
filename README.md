@@ -20,8 +20,10 @@ Sensor ──Thread──► ESP32-H2 ──UART──► ESP32-S3 ──WLAN─
 | **MYGGBETT** | Tür/Fenster offen oder geschlossen, seit wann |
 | **KLIPPBOK** | Trocken oder Wasser erkannt (Karte wird rot) |
 | **Verlauf** | 24 h im 5-Minuten-Raster (~14 Tage gespeichert), Woche/Monat/Jahr aus Stundenwerten (~1,4 Jahre), CSV-Export. Alles im Flash, übersteht Updates und Stromausfall. |
-| **E-Mail** | SMTP über SSL/TLS (Port 465): Luftfeuchte/Temperatur mit Mindestdauer, Wasser sofort, Tür zu lange offen, Batterie schwach, Sensor stumm. Mit Erinnerung, Entwarnung und Testmail. |
-| **Aktion bei Alarm** | Ruft bei Alarm/Entwarnung frei wählbare Adressen auf (z. B. [Wordclock](https://github.com/smo0601-collab/Wordclock) zeigt „ALARM“, Shelly/Tasmota-Lampe). Platzhalter `{name}`, `{what}`, Basic-Auth über `http://user:pass@host/…`, `.local`-Namen per mDNS. |
+| **Benachrichtigungen** | Regeln je Sensortyp (KLIPPBOK Wasser sofort, MYGGBETT Tür zu lange offen, TIMMERFLOTTE Luftfeuchte/Temperatur mit Mindestdauer, alle: Batterie schwach, Sensor stumm). Je Regel und je Sensor wählbar: E-Mail und/oder Aktion. Übersicht der aktiven Alarme. |
+| **E-Mail** | SMTP über SSL/TLS (Port 465), mit Erinnerung, Entwarnung und Testmail. |
+| **Wordclock** | Zeigt Alarme auf der [Wordclock](https://github.com/smo0601-collab/Wordclock): Wort „ALARM“, solange ein Alarm besteht, Laufschrift je Meldung mit Sensorname und Messwert (z. B. „Bad: Luftfeuchte 72 % - lüften!“), eigene Texte je Sensor, Entwarnung einmal (laufende Laufschrift wird abgebrochen). Testknöpfe je Sensor. |
+| **Weitere Adressen** | HTTP-Aufrufe bei Alarm/Entwarnung (z. B. Shelly/Tasmota-Lampe). Platzhalter `{name}`, `{what}`, `{value}`, Basic-Auth über `http://user:pass@host/…`, `.local`-Namen per mDNS. |
 | **Sicherheit** | Passwortschutz der Oberfläche (HTTP Basic Auth). Vergessen? Konsole: `webpass` |
 | **Updates** | Firmware-Update direkt im Browser, mit automatischem Zurückspringen, falls eine neue Version nicht startet |
 | **Gehäuse** | 3D-Druck mit IKEA-SKÅDIS-Haken, Lichtschacht über der roten LED, M3-verschraubt (`gehaeuse/`) |
@@ -91,7 +93,7 @@ main/app_main.cpp        Start: OTBR, Matter-Controller, WLAN, NTP, Webserver
 main/thread_network.cpp  Thread-Netz anlegen/starten
 main/sensor_manager.cpp  Kopplung, Subscriptions, Sensortypen, Verlauf
 main/history_store.cpp   Ringpuffer im Flash
-main/alerts.cpp          E-Mail-Regeln + SMTP/TLS + Aktion bei Alarm (HTTP)
+main/alerts.cpp          Benachrichtigungen: Regeln, E-Mail (SMTP/TLS), Wordclock, HTTP-Aktionen
 main/web_auth.cpp        Passwortschutz + Konsolenbefehl webpass
 main/web_server.cpp      HTTP-API, Firmware-Update
 main/web/index.html      Weboberfläche

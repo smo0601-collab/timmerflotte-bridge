@@ -28,10 +28,19 @@ pairing = {"state": "idle", "msg": "", "until": 0, "name": "", "ok": True}
 next_id = 0x1003
 auth = {"set": False}
 alerts = {"enabled": False, "host": "", "port": 465, "user": "", "pass_set": False, "from": "", "to": "",
-          "hum_high_on": True, "hum_high": 65, "hum_low_on": False, "hum_low": 35, "temp_high_on": False,
-          "temp_high": 28, "temp_low_on": False, "temp_low": 12, "delay_min": 30, "leak_on": True, "door_on": False, "door_min": 10, "hook_on": "", "hook_off": "", "hook_mask": 64, "hook_status": "", "batt_on": True, "batt_low": 15,
-          "offline_on": True, "offline_h": 2, "repeat_h": 12, "clear_mail": True,
-          "status": "Noch keine Mail versendet."}
+          "repeat_h": 12, "clear_mail": True, "hum_high": 65, "hum_low": 35, "temp_high": 28, "temp_low": 12,
+          "delay_min": 30, "batt_low": 15, "offline_h": 2, "door_min": 10,
+          "hum_high_mail": True, "hum_high_act": False, "hum_low_mail": False, "hum_low_act": False,
+          "temp_high_mail": False, "temp_high_act": False, "temp_low_mail": False, "temp_low_act": False,
+          "batt_mail": True, "batt_act": False, "offline_mail": True, "offline_act": False,
+          "leak_mail": True, "leak_act": True, "door_mail": False, "door_act": False,
+          "hook_on": "", "hook_off": "", "hook_repeat_min": 0,
+          "wc_on": True, "wc_host": "192.168.178.50", "wc_pass_set": True, "wc_word": True, "wc_wordname": "ALARM",
+          "wc_col_on": "FF0000", "wc_col_off": "00C800", "wc_passes": 3, **{'wc_hum_high_on': '{name}: Luftfeuchte {value} - lüften!', 'wc_hum_high_off': '{name}: Luftfeuchte wieder ok ({value})', 'wc_hum_low_on': '{name}: Luft zu trocken ({value})', 'wc_hum_low_off': '{name}: Luftfeuchte wieder ok ({value})', 'wc_temp_high_on': '{name}: zu warm ({value})', 'wc_temp_high_off': '{name}: Temperatur wieder ok ({value})', 'wc_temp_low_on': '{name}: zu kalt ({value})', 'wc_temp_low_off': '{name}: Temperatur wieder ok ({value})', 'wc_batt_on': '{name}: Batterie schwach ({value})', 'wc_batt_off': '{name}: Batterie ok', 'wc_offline_on': '{name} meldet sich nicht', 'wc_offline_off': '{name} meldet sich wieder', 'wc_leak_on': 'Leck {name}!', 'wc_leak_off': '{name}: trocken - Leck behoben', 'wc_door_on': '{name} offen', 'wc_door_off': '{name} geschlossen'}, "wc_txt": [{"id": "1004", "on": "Leck Waschmaschine", "off": ""}],
+          "wc_status": "", "nomail": [], "noact": ["1003"],
+          "status": "Noch keine Mail versendet.", "hook_status": "",
+          "active": [{"name": "Waschmaschine", "rule": "leak", "what": "WASSER ERKANNT", "since": 1797231900,
+                      "mail": False, "act": True}]}
 
 
 def value(s, kind, t):
@@ -107,7 +116,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"version": "1.1.0", "built": "Dec 12 2026 18:40:00", "idf": "v5.4.5",
                             "partition": "ota_0", "ota": True})
         elif url.path == "/api/alerts":
-            self.send(200, alerts)
+            out = dict(alerts)
+            out["sensors"] = [{"id": k, "name": v["name"], "type": v.get("type", "climate")} for k, v in sensors.items()]
+            self.send(200, out)
         elif url.path == "/api/export.csv":
             rows = "\ufeffZeit;Temperatur (°C);Luftfeuchte (%)\r\n2026-12-03 18:00;21,40;48,20\r\n"
             self.send(200, rows.encode(), "text/csv; charset=utf-8")
@@ -136,11 +147,17 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("enabled") and not (body.get("host") and body.get("from") and body.get("to")):
                 return self.send(400, {"ok": False, "error": "Zum Aktivieren bitte Server, Absender und Empfänger ausfüllen."})
             pw = body.pop("pass", "")
+            body.pop("wc_pass", None)
             alerts.update(body)
             alerts["pass_set"] = alerts["pass_set"] or bool(pw)
             return self.send(200, {"ok": True})
         if path == "/api/alerts/hooktest":
-            alerts["hook_status"] = "13.12. 09:10 – Test Alarm-Aktion: 2 Adresse(n) OK"
+            q = parse_qs(urlparse(self.path).query)
+            if q.get("mode", ["0"])[0] == "1":
+                n = sensors.get(q.get("node", [""])[0], {"name": "Waschmaschine"})["name"]
+                alerts["wc_status"] = f"14.12. 09:40 – Test {'Alarm' if q.get('on',['1'])[0]=='1' else 'Entwarnung'} {n}: OK"
+            else:
+                alerts["hook_status"] = "14.12. 08:40 – Test Alarm (Waschmaschine): 1 Adresse(n) OK"
             return self.send(200, {"ok": True})
         if path == "/api/alerts/test":
             alerts["status"] = "03.12. 19:58 – gesendet: Testmail der TIMMERFLOTTE-Bridge" if alerts["host"] else \

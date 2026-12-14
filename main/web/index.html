@@ -100,6 +100,37 @@
   .rules { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 18px; margin: 12px 0; }
   .rules label { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); }
   .rules input[type=number] { width: 78px; padding: 6px 10px; }
+  .al-h { font-size: 15px; margin: 22px 0 4px; }
+  .rtab { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+  .rtab th { font-size: 12px; font-weight: 600; color: var(--muted); text-align: center; padding: 4px 6px; width: 70px; }
+  .rtab th:first-child { text-align: left; width: auto; }
+  .rtab td { padding: 6px; border-top: 1px solid var(--line); }
+  .rtab td + td { text-align: center; }
+  .rtab td input[type=checkbox] { width: 18px; height: 18px; }
+  .rtab input[type=number] { width: 72px; padding: 5px 8px; }
+  .rtab tr.grp td { border-top: none; padding-top: 14px; font-size: 12px; font-weight: 650; letter-spacing: .03em;
+                    color: var(--accent); text-transform: uppercase; }
+  .rtab td.sub { color: var(--muted); font-size: 13px; text-align: left; }
+  .rtab small { color: var(--muted); }
+  .rtab.mail-off td:nth-child(2) input { opacity: .35; }
+  .wctab { table-layout: fixed; }
+  .wctab th { width: auto; text-align: left; }
+  .wctab th:nth-child(1) { width: 26%; } .wctab th:nth-child(2), .wctab th:nth-child(3) { width: auto; }
+  #wcTexts th:nth-child(4) { width: 150px; }
+  .wctab td + td { text-align: left; }
+  .wctab td input:not([type]) { width: 100%; min-width: 0; padding: 6px 10px; box-sizing: border-box; }
+  .wctab td:last-child { white-space: nowrap; width: 1%; }
+  .wctab button { padding: 5px 9px; font-size: 12px; }
+  .wctab tfoot td { border-top: 2px solid var(--line); }
+  input[type=color] { width: 38px; height: 28px; padding: 0 2px; border-radius: 8px; vertical-align: middle; }
+  @media (max-width: 640px) { .wctab, .wctab tbody { display: block; width: 100%; } .wctab thead { display: none; }
+    .wctab tr { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+    .wctab td { border: none; padding: 0; width: auto !important; }
+    .wctab td:nth-child(2)::before { content: "Alarm"; font-size: 11px; color: var(--muted); display: block; }
+    .wctab td:nth-child(3)::before { content: "Entwarnung"; font-size: 11px; color: var(--muted); display: block; } }
+  .al-active { margin: 12px 0 0; display: flex; flex-direction: column; gap: 6px; }
+  .al-active .alarm { border: 1px solid var(--bad); color: var(--bad); border-radius: 12px; padding: 8px 12px; font-size: 14px; }
+  .al-active .none { color: var(--muted); font-size: 13px; }
   .al-hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
   .al-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
   .switch { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 12px; }
@@ -138,8 +169,48 @@
     <div class="msg" id="pairMsg"><span class="spinner"></span><span></span></div>
   </section>
   <details class="card add" id="alertsBox">
-    <summary>Benachrichtigungen per E-Mail <span id="alState" class="chip" style="margin-left:8px;font-weight:400">aus</span></summary>
-    <label class="switch"><input type="checkbox" id="al_enabled"> Benachrichtigungen aktiv</label>
+    <summary>Benachrichtigungen <span id="alState" class="chip" style="margin-left:8px;font-weight:400">…</span></summary>
+    <div id="alActive" class="al-active"></div>
+
+    <h3 class="al-h">1. Was soll gemeldet werden – und wie?</h3>
+    <p class="al-hint">Je Regel ankreuzen: <b>E-Mail</b> (Punkt 3) und/oder <b>Aktion</b> = Wordclock (Punkt 4) und
+      weitere Adressen (Punkt 5). Ohne Haken ist die Regel aus.</p>
+    <table class="rtab">
+      <thead><tr><th></th><th>E-Mail</th><th>Aktion</th></tr></thead>
+      <tbody>
+        <tr class="grp"><td colspan="3">KLIPPBOK · Wassermelder</td></tr>
+        <tr><td>Wasser erkannt <small>(sofort)</small></td>
+          <td><input type="checkbox" id="al_leak_mail"></td><td><input type="checkbox" id="al_leak_act"></td></tr>
+        <tr class="grp"><td colspan="3">MYGGBETT · Tür/Fenster</td></tr>
+        <tr><td>offen länger als <input type="number" id="al_door_min" min="0" step="1"> min <small>(0 = sofort)</small></td>
+          <td><input type="checkbox" id="al_door_mail"></td><td><input type="checkbox" id="al_door_act"></td></tr>
+        <tr class="grp"><td colspan="3">TIMMERFLOTTE · Raumklima</td></tr>
+        <tr><td>Luftfeuchte über <input type="number" id="al_hum_high" step="1"> %</td>
+          <td><input type="checkbox" id="al_hum_high_mail"></td><td><input type="checkbox" id="al_hum_high_act"></td></tr>
+        <tr><td>Luftfeuchte unter <input type="number" id="al_hum_low" step="1"> %</td>
+          <td><input type="checkbox" id="al_hum_low_mail"></td><td><input type="checkbox" id="al_hum_low_act"></td></tr>
+        <tr><td>Temperatur über <input type="number" id="al_temp_high" step="0.5"> °C</td>
+          <td><input type="checkbox" id="al_temp_high_mail"></td><td><input type="checkbox" id="al_temp_high_act"></td></tr>
+        <tr><td>Temperatur unter <input type="number" id="al_temp_low" step="0.5"> °C</td>
+          <td><input type="checkbox" id="al_temp_low_mail"></td><td><input type="checkbox" id="al_temp_low_act"></td></tr>
+        <tr><td colspan="3" class="sub">Klimawerte erst melden, wenn sie mindestens
+          <input type="number" id="al_delay_min" step="5" min="0"> min anhalten</td></tr>
+        <tr class="grp"><td colspan="3">Alle Sensoren</td></tr>
+        <tr><td>Batterie unter <input type="number" id="al_batt_low" step="5"> %</td>
+          <td><input type="checkbox" id="al_batt_mail"></td><td><input type="checkbox" id="al_batt_act"></td></tr>
+        <tr><td>meldet sich nicht seit <input type="number" id="al_offline_h" step="0.5"> h</td>
+          <td><input type="checkbox" id="al_offline_mail"></td><td><input type="checkbox" id="al_offline_act"></td></tr>
+      </tbody>
+    </table>
+
+    <h3 class="al-h">2. Für welche Sensoren?</h3>
+    <table class="rtab" id="alSensors">
+      <thead><tr><th>Sensor</th><th>E-Mail</th><th>Aktion</th></tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <h3 class="al-h">3. E-Mail</h3>
+    <label class="switch"><input type="checkbox" id="al_enabled"> E-Mails verschicken</label>
     <div class="al-grid">
       <label>SMTP-Server<input id="al_host" placeholder="mail.gmx.net"></label>
       <label>Port (SSL/TLS)<input id="al_port" type="number" value="465"></label>
@@ -152,48 +223,69 @@
       (dort vorher „POP3/IMAP-Zugriff“ erlauben), T-Online <code>securesmtp.t-online.de</code>, Gmail
       <code>smtp.gmail.com</code> (nur mit App-Passwort). Outlook/Hotmail wird nicht unterstützt (nur Port 587).</p>
     <div class="rules">
-      <label><input type="checkbox" id="al_hum_high_on"> Luftfeuchte über <input type="number" id="al_hum_high" step="1"> %</label>
-      <label><input type="checkbox" id="al_hum_low_on"> Luftfeuchte unter <input type="number" id="al_hum_low" step="1"> %</label>
-      <label><input type="checkbox" id="al_temp_high_on"> Temperatur über <input type="number" id="al_temp_high" step="0.5"> °C</label>
-      <label><input type="checkbox" id="al_temp_low_on"> Temperatur unter <input type="number" id="al_temp_low" step="0.5"> °C</label>
-      <label>… mindestens <input type="number" id="al_delay_min" step="5" min="0"> Minuten lang</label>
-      <label><input type="checkbox" id="al_batt_on"> Batterie unter <input type="number" id="al_batt_low" step="5"> %</label>
-      <label><input type="checkbox" id="al_offline_on"> Sensor stumm seit <input type="number" id="al_offline_h" step="0.5"> h</label>
       <label>Erinnerung alle <input type="number" id="al_repeat_h" step="1" min="0"> h (0 = nie)</label>
-      <label><input type="checkbox" id="al_leak_on"> Wasser erkannt (KLIPPBOK) – sofort</label>
-      <label><input type="checkbox" id="al_door_on"> Tür/Fenster (MYGGBETT) offen länger als <input type="number" id="al_door_min" step="1" min="1"> min</label>
       <label><input type="checkbox" id="al_clear_mail"> Entwarnung senden, wenn vorbei</label>
     </div>
-    <h3 style="font-size:15px;margin:18px 0 4px">Aktion bei Alarm (z. B. Wordclock, Lampe)</h3>
-    <p class="al-hint">Bei Alarm ruft die Bridge diese Adressen auf (eine pro Zeile), bei Entwarnung die unteren.
-      Platzhalter: <code>{name}</code> = Sensorname, <code>{what}</code> = Art des Alarms. Mit Passwort:
-      <code>http://admin:PASSWORT@wordclock.local/…</code>. Funktioniert auch, wenn der E-Mail-Versand aus ist –
-      die jeweilige Regel oben muss aber angehakt sein.</p>
-    <div class="rules" id="hookMask">
-      <label><input type="checkbox" data-bit="6"> Wasser</label>
-      <label><input type="checkbox" data-bit="7"> Tür/Fenster offen</label>
-      <label><input type="checkbox" data-bit="0"> Luftfeuchte hoch</label>
-      <label><input type="checkbox" data-bit="1"> Luftfeuchte niedrig</label>
-      <label><input type="checkbox" data-bit="2"> Temperatur hoch</label>
-      <label><input type="checkbox" data-bit="3"> Temperatur niedrig</label>
-      <label><input type="checkbox" data-bit="4"> Batterie schwach</label>
-      <label><input type="checkbox" data-bit="5"> Sensor stumm</label>
+    <div class="al-row"><button id="alTest">Testmail senden</button></div>
+    <div class="msg show" id="alMsg"><span></span></div>
+
+    <h3 class="al-h">4. Wordclock</h3>
+    <label class="switch"><input type="checkbox" id="al_wc_on"> Alarme auf der Wordclock anzeigen</label>
+    <div class="al-grid">
+      <label>Adresse der Wordclock<input id="al_wc_host" placeholder="192.168.178.50"></label>
+      <label>Passwort der Wordclock (Benutzer admin)<input id="al_wc_pass" type="password" autocomplete="new-password"></label>
     </div>
+    <div class="rules">
+      <label><input type="checkbox" id="al_wc_word"> Wort <input id="al_wc_wordname" style="width:110px"> einschalten, solange ein Alarm besteht</label>
+      <label>Farbe Alarm <input type="color" id="al_wc_col_on"> Entwarnung <input type="color" id="al_wc_col_off"></label>
+      <label>Alarm-Laufschrift <input type="number" id="al_wc_passes" min="1" max="10" step="1"> × durchlaufen</label>
+    </div>
+    <p class="al-hint">Jede Meldung erscheint automatisch als Laufschrift mit Sensorname – sofern in Punkt 1 bei der Meldung
+      und in Punkt 2 beim Sensor „Aktion“ angehakt ist. Bei Entwarnung wird eine noch laufende Laufschrift sofort beendet
+      und die Entwarnung <b>einmal</b> gezeigt. Platzhalter: <code>{name}</code> = Sensorname,
+      <code>{value}</code> = Messwert (z. B. 72 %, 29,5 °C), <code>{what}</code> = Kurzform. <code>-</code> = keine Laufschrift.</p>
+    <table class="rtab wctab">
+      <thead><tr><th>Meldung</th><th>Text bei Alarm</th><th>Text bei Entwarnung</th></tr></thead>
+      <tbody>
+        <tr><td>Wasser erkannt</td><td><input id="al_wc_leak_on" maxlength="63"></td><td><input id="al_wc_leak_off" maxlength="63"></td></tr>
+        <tr><td>Tür/Fenster offen</td><td><input id="al_wc_door_on" maxlength="63"></td><td><input id="al_wc_door_off" maxlength="63"></td></tr>
+        <tr><td>Luftfeuchte zu hoch</td><td><input id="al_wc_hum_high_on" maxlength="63"></td><td><input id="al_wc_hum_high_off" maxlength="63"></td></tr>
+        <tr><td>Luftfeuchte zu niedrig</td><td><input id="al_wc_hum_low_on" maxlength="63"></td><td><input id="al_wc_hum_low_off" maxlength="63"></td></tr>
+        <tr><td>Temperatur zu hoch</td><td><input id="al_wc_temp_high_on" maxlength="63"></td><td><input id="al_wc_temp_high_off" maxlength="63"></td></tr>
+        <tr><td>Temperatur zu niedrig</td><td><input id="al_wc_temp_low_on" maxlength="63"></td><td><input id="al_wc_temp_low_off" maxlength="63"></td></tr>
+        <tr><td>Batterie schwach</td><td><input id="al_wc_batt_on" maxlength="63"></td><td><input id="al_wc_batt_off" maxlength="63"></td></tr>
+        <tr><td>Sensor stumm</td><td><input id="al_wc_offline_on" maxlength="63"></td><td><input id="al_wc_offline_off" maxlength="63"></td></tr>
+      </tbody>
+    </table>
+    <p class="al-hint" style="margin-top:14px">Eigener Text für einzelne Sensoren (ersetzt die Texte oben für alle Meldungen
+      dieses Sensors, leer = Texte oben):</p>
+    <table class="rtab wctab" id="wcTexts">
+      <thead><tr><th>Sensor</th><th>Text bei Alarm</th><th>Text bei Entwarnung</th><th>Test</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="msg show" id="wcMsg"><span></span></div>
+
+    <h3 class="al-h">5. Weitere Adressen <small style="font-weight:400;color:var(--muted)">(Lampe, Home Assistant … – optional)</small></h3>
+    <p class="al-hint">Werden bei jedem neuen Alarm (oben) bzw. wenn alle Alarme vorbei sind (unten) aufgerufen, eine
+      Adresse pro Zeile. Platzhalter <code>{name}</code> und <code>{what}</code> wie oben, Passwort als
+      <code>http://benutzer:passwort@…</code>. Die Wordclock hier <b>nicht</b> noch einmal eintragen.</p>
     <div class="al-grid" style="grid-template-columns:1fr">
-      <label>Bei Alarm aufrufen<textarea id="al_hook_on" rows="3" placeholder="http://wordclock.local/api/extra?n=ALARM&amp;on=1&amp;color=FF0000"></textarea></label>
-      <label>Bei Entwarnung aufrufen<textarea id="al_hook_off" rows="2" placeholder="http://wordclock.local/api/extra?n=ALARM&amp;on=0"></textarea></label>
+      <label>Bei Alarm aufrufen<textarea id="al_hook_on" rows="2" placeholder="http://192.168.178.60/relay/0?turn=on"></textarea></label>
+      <label>Wenn alle Alarme vorbei sind<textarea id="al_hook_off" rows="2" placeholder="http://192.168.178.60/relay/0?turn=off"></textarea></label>
+    </div>
+    <div class="rules">
+      <label>Alarm wiederholen alle <input type="number" id="al_hook_repeat_min" step="5" min="0"> min (0 = nie)</label>
     </div>
     <div class="al-row">
-      <button id="hookWc">Wordclock-Vorlage einsetzen</button>
       <button id="hookOn">▶ Alarm testen</button>
       <button id="hookOff">▶ Entwarnung testen</button>
     </div>
     <div class="msg show" id="hookMsg"><span></span></div>
-    <div class="al-row">
+
+    <div class="al-row" style="margin-top:18px">
       <button class="primary" id="alSave">Speichern</button>
-      <button id="alTest">Testmail senden</button>
+      <span class="msg show" id="alSaveMsg" style="margin:0"><span></span></span>
     </div>
-    <div class="msg show" id="alMsg"><span></span></div>
   </details>
 
   <details class="card add" id="fwBox">
@@ -529,14 +621,111 @@ $("#authForm").addEventListener("submit", async ev => {
   } catch (e) { show(e.message, "err"); }
 });
 
-const AL_TEXT = ["host", "user", "from", "to", "hook_on", "hook_off"];
-const AL_NUM = ["port", "hum_high", "hum_low", "temp_high", "temp_low", "delay_min", "batt_low", "offline_h", "repeat_h", "door_min"];
-const AL_BOOL = ["enabled", "hum_high_on", "hum_low_on", "temp_high_on", "temp_low_on", "batt_on", "offline_on", "clear_mail", "leak_on", "door_on"];
+const RK = ["hum_high", "hum_low", "temp_high", "temp_low", "batt", "offline", "leak", "door"];
+const AL_TEXT = ["host", "user", "from", "to", "hook_on", "hook_off", "wc_host", "wc_wordname"].concat(
+  RK.flatMap(k => ["wc_" + k + "_on", "wc_" + k + "_off"]));
+const AL_NUM = ["port", "hum_high", "hum_low", "temp_high", "temp_low", "delay_min", "batt_low", "offline_h",
+                "repeat_h", "door_min", "hook_repeat_min", "wc_passes"];
+const AL_BOOL = ["enabled", "clear_mail", "wc_on", "wc_word"].concat(RK.map(k => k + "_mail"), RK.map(k => k + "_act"));
+const TYPE_NAME = { climate: "TIMMERFLOTTE", leak: "KLIPPBOK", contact: "MYGGBETT" };
+let alSensorIds = [];
+let wcIds = [];
 
-function alStatus(c) {
-  $("#alState").textContent = c.enabled ? "aktiv" : "aus";
-  $("#alMsg span").textContent = c.status || "";
-  $("#alMsg").className = "msg show" + (/FEHLER/.test(c.status || "") ? " err" : /gesendet/.test(c.status || "") ? " ok" : "");
+function renderWcTexts(c, fill) {
+  const tb = $("#wcTexts tbody");
+  const ids = (c.sensors || []).map(s => s.id);
+  if (!fill && ids.join() === wcIds.join()) return; // Eingaben nicht überschreiben
+  const keep = {};
+  tb.querySelectorAll("tr[data-id]").forEach(tr => keep[tr.dataset.id] =
+    { on: $('[data-k="on"]', tr).value, off: $('[data-k="off"]', tr).value });
+  const saved = {};
+  (c.wc_txt || []).forEach(t => saved[t.id] = t);
+  wcIds = ids;
+  tb.innerHTML = "";
+  for (const sn of c.sensors || []) {
+    const tr = document.createElement("tr");
+    tr.dataset.id = sn.id;
+    const td0 = document.createElement("td");
+    const small = document.createElement("small");
+    small.textContent = TYPE_NAME[sn.type] || "";
+    td0.append(sn.name + " ", small);
+    tr.append(td0);
+    for (const k of ["on", "off"]) {
+      const td = document.createElement("td");
+      const inp = document.createElement("input");
+      inp.dataset.k = k;
+      inp.maxLength = 63;
+      inp.value = fill ? (saved[sn.id]?.[k] || "") : (keep[sn.id]?.[k] ?? saved[sn.id]?.[k] ?? "");
+      inp.placeholder = "Text oben je Meldung";
+      td.append(inp);
+      tr.append(td);
+    }
+    const tdb = document.createElement("td");
+    for (const on of [true, false]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = on ? "▶ Alarm" : "▶ Ende";
+      b.title = on ? "Alarm für diesen Sensor auf der Wordclock testen" : "Entwarnung für diesen Sensor testen";
+      b.addEventListener("click", () => hookTest(on, sn.id, "#wcMsg"));
+      tdb.append(b, " ");
+    }
+    tr.append(tdb);
+    tb.append(tr);
+  }
+  if (!ids.length) tb.innerHTML = '<tr><td colspan="4" class="sub">Noch keine Sensoren gekoppelt.</td></tr>';
+}
+
+function setMsg(sel, text, cls) {
+  $(sel).className = "msg show" + (cls ? " " + cls : "");
+  $(sel + " span").textContent = text || "";
+}
+
+function statusCls(t) { return /FEHLER/.test(t || "") ? "err" : /gesendet|OK/.test(t || "") ? "ok" : ""; }
+
+function renderActive(c) {
+  const box = $("#alActive");
+  box.innerHTML = "";
+  const list = c.active || [];
+  if (!list.length) {
+    box.innerHTML = '<div class="none">Keine aktiven Alarme.</div>';
+  }
+  for (const a of list) {
+    const d = document.createElement("div");
+    d.className = "alarm";
+    const since = a.since > 1600000000 ? new Date(a.since * 1000).toLocaleString("de-DE",
+      { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    d.textContent = `⚠ ${a.name}: ${a.what}${since ? " · seit " + since : ""} · E-Mail ${a.mail ? "✓" : "–"} · Aktion ${a.act ? "✓" : "–"}`;
+    box.appendChild(d);
+  }
+  const chips = [];
+  if (list.length) chips.push(list.length + (list.length === 1 ? " Alarm" : " Alarme"));
+  chips.push("E-Mail " + (c.enabled ? "an" : "aus"));
+  chips.push("Wordclock " + (c.wc_on ? "an" : "aus"));
+  $("#alState").textContent = chips.join(" · ");
+  $("#alState").style.color = list.length ? "var(--bad)" : "";
+}
+
+function renderAlSensors(c) {
+  const tb = $("#alSensors tbody");
+  const ids = (c.sensors || []).map(s => s.id);
+  if (ids.join() === alSensorIds.join() && tb.children.length) return; // Haken nicht überschreiben
+  alSensorIds = ids;
+  tb.innerHTML = "";
+  if (!ids.length) {
+    tb.innerHTML = '<tr><td colspan="3" class="sub">Noch keine Sensoren gekoppelt.</td></tr>';
+    return;
+  }
+  for (const sn of c.sensors) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td></td><td><input type="checkbox" data-ch="mail"></td><td><input type="checkbox" data-ch="act"></td>`;
+    const small = document.createElement("small");
+    small.textContent = TYPE_NAME[sn.type] || "";
+    tr.firstChild.append(sn.name + " ", small);
+    tr.dataset.id = sn.id;
+    $('[data-ch="mail"]', tr).checked = !(c.nomail || []).includes(sn.id);
+    $('[data-ch="act"]', tr).checked = !(c.noact || []).includes(sn.id);
+    tb.appendChild(tr);
+  }
 }
 
 async function loadAlerts(fillForm) {
@@ -544,17 +733,30 @@ async function loadAlerts(fillForm) {
     const c = await api("/api/alerts");
     if (fillForm) {
       AL_TEXT.forEach(k => $("#al_" + k).value = c[k] || "");
-      AL_NUM.forEach(k => $("#al_" + k).value = c[k]);
+      AL_NUM.forEach(k => $("#al_" + k).value = c[k] ?? "");
       AL_BOOL.forEach(k => $("#al_" + k).checked = !!c[k]);
       $("#al_pass").value = "";
-      document.querySelectorAll("#hookMask input").forEach(cb => cb.checked = !!((c.hook_mask >> +cb.dataset.bit) & 1));
       $("#al_pass").placeholder = c.pass_set ? "gespeichert – leer lassen = unverändert" : "Passwort des Mail-Kontos";
+      $("#al_wc_pass").value = "";
+      $("#al_wc_pass").placeholder = c.wc_pass_set ? "gespeichert – leer lassen = unverändert" : "leer, wenn kein Passwort gesetzt";
+      $("#al_wc_col_on").value = "#" + (c.wc_col_on || "FF0000").toLowerCase();
+      $("#al_wc_col_off").value = "#" + (c.wc_col_off || "00C800").toLowerCase();
+      alSensorIds = [];
+      mailColumn();
     }
-    alStatus(c);
-    $("#hookMsg span").textContent = c.hook_status || "";
-    $("#hookMsg").className = "msg show" + (/FEHLER/.test(c.hook_status || "") ? " err" : c.hook_status ? " ok" : "");
+    renderAlSensors(c);
+    renderWcTexts(c, fillForm);
+    renderActive(c);
+    setMsg("#wcMsg", c.wc_status, statusCls(c.wc_status));
+    setMsg("#alMsg", c.status, statusCls(c.status));
+    setMsg("#hookMsg", c.hook_status, statusCls(c.hook_status));
   } catch (e) { /* ignorieren */ }
 }
+
+function mailColumn() {
+  document.querySelectorAll("#alertsBox .rtab:not(.wctab)").forEach(t => t.classList.toggle("mail-off", !$("#al_enabled").checked));
+}
+$("#al_enabled").addEventListener("change", mailColumn);
 
 function alForm() {
   const c = {};
@@ -562,28 +764,57 @@ function alForm() {
   AL_NUM.forEach(k => c[k] = Number($("#al_" + k).value));
   AL_BOOL.forEach(k => c[k] = $("#al_" + k).checked);
   c.pass = $("#al_pass").value;
-  c.hook_mask = 0;
-  document.querySelectorAll("#hookMask input").forEach(cb => { if (cb.checked) c.hook_mask |= 1 << +cb.dataset.bit; });
+  c.wc_pass = $("#al_wc_pass").value;
+  c.wc_col_on = $("#al_wc_col_on").value.replace("#", "");
+  c.wc_col_off = $("#al_wc_col_off").value.replace("#", "");
+  c.wc_txt = [];
+  document.querySelectorAll("#wcTexts tbody tr[data-id]").forEach(tr => {
+    const on = $('[data-k="on"]', tr).value.trim(), off = $('[data-k="off"]', tr).value.trim();
+    if (on || off) c.wc_txt.push({ id: tr.dataset.id, on, off });
+  });
+  c.nomail = []; c.noact = [];
+  document.querySelectorAll("#alSensors tbody tr[data-id]").forEach(tr => {
+    if (!$('[data-ch="mail"]', tr).checked) c.nomail.push(tr.dataset.id);
+    if (!$('[data-ch="act"]', tr).checked) c.noact.push(tr.dataset.id);
+  });
   return c;
 }
 
+async function alSave() {
+  await api("/api/alerts", alForm());
+  setMsg("#alSaveMsg", "Gespeichert.", "ok");
+  setTimeout(() => setMsg("#alSaveMsg", ""), 4000);
+}
+
 $("#alSave").addEventListener("click", async () => {
-  try {
-    await api("/api/alerts", alForm());
-    $("#alMsg").className = "msg show ok"; $("#alMsg span").textContent = "Gespeichert.";
-    loadAlerts(true);
-  } catch (e) { $("#alMsg").className = "msg show err"; $("#alMsg span").textContent = e.message; }
+  try { await alSave(); loadAlerts(false); }
+  catch (e) { setMsg("#alSaveMsg", e.message, "err"); }
 });
 
 $("#alTest").addEventListener("click", async () => {
   try {
-    await api("/api/alerts", alForm());
+    await alSave();
     await api("/api/alerts/test", {});
-    $("#alMsg").className = "msg show"; $("#alMsg span").textContent = "Testmail wird gesendet …";
+    setMsg("#alMsg", "Testmail wird gesendet …");
     let n = 0;
     const iv = setInterval(async () => { await loadAlerts(false); if (++n > 10) clearInterval(iv); }, 2000);
-  } catch (e) { $("#alMsg").className = "msg show err"; $("#alMsg span").textContent = e.message; }
+  } catch (e) { setMsg("#alMsg", e.message, "err"); }
 });
+
+async function hookTest(on, node, msgSel) {
+  msgSel = msgSel || "#hookMsg";
+  const mode = msgSel === "#wcMsg" ? 1 : 2;
+  try {
+    await alSave();
+    await api("/api/alerts/hooktest?on=" + (on ? 1 : 0) + "&mode=" + mode + (node ? "&node=" + node : ""), {});
+    setMsg(msgSel, "Wird ausgeführt …");
+    let n = 0;
+    const iv = setInterval(async () => { await loadAlerts(false); if (++n > 6) clearInterval(iv); }, 2000);
+  } catch (e) { setMsg(msgSel, e.message, "err"); }
+}
+$("#hookOn").addEventListener("click", () => hookTest(true));
+$("#hookOff").addEventListener("click", () => hookTest(false));
+setInterval(() => { if ($("#alertsBox").open || document.visibilityState === "visible") loadAlerts(false); }, 15000);
 
 function fwMsg(text, cls, spin) {
   const m = $("#fwMsg");
@@ -643,29 +874,6 @@ $("#fwBtn").addEventListener("click", () => {
 });
 
 loadVersion();
-$("#hookWc").addEventListener("click", () => {
-  const host = prompt("Adresse der Wordclock (z. B. wordclock.local oder 192.168.178.50):", "wordclock.local");
-  if (!host) return;
-  const pw = prompt("Passwort der Wordclock (leer lassen, wenn keins gesetzt ist):", "");
-  const base = "http://" + (pw ? "admin:" + encodeURIComponent(pw) + "@" : "") + host.trim();
-  $("#al_hook_on").value = base + "/api/extra?n=ALARM&on=1&color=FF0000\n" +
-                           base + "/api/scroll?text={name}%3A%20{what}&color=FF0000&passes=3";
-  $("#al_hook_off").value = base + "/api/extra?n=ALARM&on=0";
-  document.querySelector('#hookMask input[data-bit="6"]').checked = true;
-  $("#hookMsg").className = "msg show"; $("#hookMsg span").textContent = "Vorlage eingesetzt – bitte speichern.";
-});
-
-async function hookTest(on) {
-  try {
-    await api("/api/alerts", alForm());
-    await api("/api/alerts/hooktest?on=" + (on ? 1 : 0), {});
-    $("#hookMsg").className = "msg show"; $("#hookMsg span").textContent = "Wird ausgeführt …";
-    setTimeout(() => loadAlerts(false), 4000);
-    setTimeout(() => loadAlerts(false), 9000);
-  } catch (e) { $("#hookMsg").className = "msg show err"; $("#hookMsg span").textContent = e.message; }
-}
-$("#hookOn").addEventListener("click", () => hookTest(true));
-$("#hookOff").addEventListener("click", () => hookTest(false));
 
 loadAlerts(true);
 loadAuth();

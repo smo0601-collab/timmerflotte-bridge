@@ -10,7 +10,7 @@ import sys
 import cairocffi as cairo
 
 L, W = 66.9, 55.2
-HOLES = [(18.45, 41.35), (52.45, 41.35)]
+HOLES = [(33.45, 43.2)]  # Schraube in Endlage (Schlüsselloch)
 USB = [22.25, 40.85]  # Mitte der USB-Buchsen (Unterseite)
 
 MM = 72 / 25.4  # PDF-Punkte pro mm
@@ -49,15 +49,7 @@ def main(out):
         c.stroke()
     text(ox + L / 2, oy + W + 10, "USB-Kabel unten", 3.6, center=True)
 
-    # Waagerechte Hilfslinie durch die Löcher
     hy = oy + W - HOLES[0][1]
-    c.set_dash([2, 1.5])
-    c.set_line_width(0.2)
-    c.move_to(ox - 25, hy)
-    c.line_to(ox + L + 25, hy)
-    c.stroke()
-    c.set_dash([])
-    text(ox + L + 27, hy + 1.4, "waagerecht", 3.2)
 
     # Bohrkreuze
     for hx, hyy in HOLES:
@@ -70,19 +62,18 @@ def main(out):
         c.stroke()
         c.arc(x, y, 2.5, 0, 6.2832)
         c.stroke()
-    # Maß zwischen den Löchern
-    d = HOLES[1][0] - HOLES[0][0]
-    x1, x2, y = ox + HOLES[0][0], ox + HOLES[1][0], hy - 9
+    # Maß Oberkante -> Schraube
+    x = ox + HOLES[0][0] + 9
     c.set_line_width(0.2)
-    c.move_to(x1, y)
-    c.line_to(x2, y)
-    c.move_to(x1, y - 1.5)
-    c.line_to(x1, y + 1.5)
-    c.move_to(x2, y - 1.5)
-    c.line_to(x2, y + 1.5)
+    c.move_to(x, oy)
+    c.line_to(x, hy)
+    c.move_to(x - 1.5, oy)
+    c.line_to(x + 1.5, oy)
+    c.move_to(x - 1.5, hy)
+    c.line_to(x + 1.5, hy)
     c.stroke()
-    text((x1 + x2) / 2, y - 1.8, f"{d:.0f} mm", 3.4, center=True)
-
+    text(x + 2, (oy + hy) / 2 + 1.2, f"{W - HOLES[0][1]:.0f} mm", 3.4)
+    text(ox + HOLES[0][0], hy + 9, "Schraube", 3.4, center=True)
     # Pfeil OBEN
     ax = ox + L / 2
     c.move_to(ax, oy - 16)
@@ -94,15 +85,14 @@ def main(out):
 
     # Anleitung
     lines = [
-        "1. Schablone mit Klebeband an die Wand kleben und mit der Wasserwaage",
-        "   an der gestrichelten Linie ausrichten.",
-        "2. Durch die Kreuze vorstechen, 5-mm-Löcher bohren, 5-mm-Dübel einsetzen.",
-        "   (Holz/Gipskarton mit Holzunterkonstruktion: ohne Dübel, 2-mm-Loch vorbohren.)",
-        "3. Platine aus dem Gehäuse nehmen. Unterteil mit 2 Senkkopfschrauben 3,5 x 25–30 mm",
-        "   anschrauben – die Köpfe liegen versenkt im Boden.",
-        "4. Platine einlegen, Deckel aufsetzen, mit den 4 M3-Schrauben verschließen.",
-        f"Löcher: {d:.0f} mm auseinander, {W - HOLES[0][1]:.1f} mm unter der Oberkante, ".replace(".", ",", 1)
-        + f"{HOLES[0][0]:.1f} mm von der linken Kante.".replace(".", ",", 1),
+        "Das Gehäuse hängt an EINER Schraube (Schlüsselloch in der Rückseite).",
+        "1. Schablone an die Wand kleben (das Gehäuse hängt sich von selbst gerade).",
+        "2. Am Kreuz ein 5-mm-Loch bohren, 5-mm-Dübel setzen.",
+        "3. Senkkopfschraube 3,5 x 30 mm (Kopf höchstens 8 mm breit, 2,5 mm hoch)",
+        "   eindrehen, bis zwischen Wand und Kopf noch 2 mm Luft sind.",
+        "4. Gehäuse mit dem runden Loch über den Kopf setzen und 8 mm nach unten schieben.",
+        "   Sitzt es zu locker: Schraube eine Viertelumdrehung fester; klemmt es: lockerer.",
+        f"Schraube: mittig, {W - HOLES[0][1]:.0f} mm unter der Oberkante des Gehäuses.",
     ]
     y = 175
     for s in lines:

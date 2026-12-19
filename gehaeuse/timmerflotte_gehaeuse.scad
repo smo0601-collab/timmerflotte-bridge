@@ -4,9 +4,9 @@
 //
 //  - Lichtabschirmung: geschlossener Schacht über der roten Power-LED
 //  - Lüftung nur im Deckel (schnell druckbar, keine Brücken in den Wänden)
-//  - Wandmontage (Standard): 2 versenkte Schraublöcher im Boden – erst das leere
-//    Unterteil an die Wand schrauben, dann Platine einlegen, Deckel drauf.
-//    Von außen keine Schrauben sichtbar. Kaminlüftung: Schlitze unten und oben.
+//  - Wandmontage (Standard): Schlüsselloch in der Rückwand – EINE Schraube in die
+//    Wand, Gehäuse einhängen und nach unten schieben. Kein Öffnen nötig.
+//    Kaminlüftung: Schlitze unten und oben.
 //  - Alternativ IKEA SKÅDIS: 2 Haken (Lochabstand 40 mm), mount = "skadis"
 //  - USB-C (S3 und H2) ausgespart
 //
@@ -21,16 +21,17 @@
 part = "preview";
 
 /* [Montage] */
-mount = "wall";        // "wall" = an die Wand schrauben, "skadis" = IKEA-SKÅDIS-Haken
+mount = "wall";        // "wall" = Schlüsselloch für eine Wandschraube, "skadis" = IKEA-SKÅDIS-Haken
 usb_down = true;       // true: USB-Buchsen zeigen nach unten (Kabel hängt), false: zur Seite
 
-/* [Wandschrauben] Senkkopf 3,5 x 25–30 mm + 5-mm-Dübel */
-wall_screw_d = 3.9;      // Durchgang
-wall_head_d = 7.6;       // Senkkopf-Durchmesser (90°)
-wall_pad_t = 3.2;        // Bodendicke an den Schraublöchern
-wall_pad_d = 11;
-// Lage der Löcher im Board-Rahmen: unter den Funkmodulen, frei von Lötpins
-wall_holes = [[12.0, 10.0], [12.0, 44.0]];
+/* [Schlüsselloch] Schraube 3,5–4 mm, Kopf bis 8 mm (Linsen-/Senkkopf) + 5-mm-Dübel */
+kh_plate = 3.8;          // zusätzliche Rückwand (darin liegt die Kopftasche)
+kh_lip = 1.6;            // Steg, auf dem der Schraubenkopf hängt
+kh_pocket = 3.0;         // Tiefe der Kopftasche (reicht 0,8 mm in den Boden)
+kh_head = 8.6;           // Einführloch / Taschenbreite
+kh_shank = 4.1;          // Schlitzbreite
+kh_slide = 8;            // Weg vom Einführloch bis zur Endlage
+kh_top = 12;             // Endlage der Schraube: so weit unter der Oberkante
 
 /* [Platine (Board-Rahmen, mm)] */
 pcb_x = 51.5;          // gemessen: Stiftleiste -> USB-Kante
@@ -132,7 +133,10 @@ function slot_ok(cx, cy) =
     len([for (b = bosses) if (near([cx, cy], b2c([b[0], (b[1] + b[2])/2]), vent_w/2 + 4, slot_len/2 + 4)) 1]) == 0;
 function far_from(v, list, d) = len([for (u = list) if (abs(v - u) < d) 1]) == 0;
 
-function wall_hole_c() = [for (h = wall_holes) b2c(h)];
+back_t = mount == "wall" ? kh_plate : 0;
+kh_x = L/2;
+kh_y_end = W - kh_top;          // Schraube in Endlage
+kh_y_in = kh_y_end - kh_slide;  // Einführloch
 
 // Lüftungsschlitze in der Unter- (y = 0) und Oberseite (y = W): frei von USB und Schraubdomen
 function side_slot_ok(x, wy) =
@@ -140,6 +144,31 @@ function side_slot_ok(x, wy) =
     len([for (b = bosses) let(c = b2c([b[0], (b[1] + b[2])/2])) if (abs(x - c[0]) < boss_w/2 + 2.2 && abs(wy - c[1]) < 8) 1]) == 0;
 
 module base() {
+    if (mount == "wall") {
+        difference() {
+            union() {
+                cube([L, W, back_t + 0.01]);
+                translate([0, 0, back_t]) base_box();
+            }
+            keyhole();
+        }
+    } else {
+        base_box();
+    }
+}
+
+module slot2d(d, y0, y1) { hull() { translate([kh_x, y0]) circle(d = d); translate([kh_x, y1]) circle(d = d); } }
+
+module keyhole() {
+    // Einführloch durch Steg bis in die Tasche
+    translate([kh_x, kh_y_in, -1]) cylinder(d = kh_head, h = kh_lip + kh_pocket + 1);
+    // Schlitz im Steg
+    translate([0, 0, -1]) linear_extrude(kh_lip + 1.01) slot2d(kh_shank, kh_y_in, kh_y_end);
+    // Kopftasche
+    translate([0, 0, kh_lip]) linear_extrude(kh_pocket) slot2d(kh_head, kh_y_in, kh_y_end);
+}
+
+module base_box() {
     difference() {
         union() {
             cube([L, W, H]);
@@ -162,26 +191,13 @@ module base() {
         }
     // Auflagen unter der Platine
     to_case() for (s = supports) translate([s[0], s[1], floor_t - 0.01]) cube([s[2], s[3], under + 0.01]);
-    if (mount == "wall") {
-        // verstärkter Boden mit Senkung an den Wandschrauben (Kopf liegt 0,3 mm unter der Oberfläche)
-        for (c = wall_hole_c())
-            translate([c[0], c[1], 0]) difference() {
-                cylinder(d = wall_pad_d, h = wall_pad_t);
-                translate([0, 0, -1]) cylinder(d = wall_screw_d, h = wall_pad_t + 2);
-                translate([0, 0, wall_pad_t - 0.3 - wall_head_d/2]) cylinder(d1 = 0, d2 = wall_head_d, h = wall_head_d/2 + 0.01);
-                translate([0, 0, wall_pad_t - 0.31]) cylinder(d = wall_head_d, h = 1);
-            }
-    } else {
+    if (mount != "wall") {
         // SKÅDIS-Haken (bündig mit der Oberkante)
         for (dx = [-skadis_pitch/2, skadis_pitch/2]) translate([L/2 + dx, W, 0]) skadis_hook();
     }
 }
 
-// Durchgangslöcher im Boden (aus base() herausgeschnitten)
-module wall_cut() {
-    if (mount == "wall")
-        for (c = wall_hole_c()) translate([c[0], c[1], -1]) cylinder(d = wall_screw_d, h = floor_t + 2);
-}
+module wall_cut() {}
 
 module lid_assembled() {
     difference() {
@@ -237,14 +253,14 @@ if (part == "base") {
     lid_print();
 } else if (part == "testframe") {
     // 10-Minuten-Passprobe: Boden + niedriger Rahmen, Platine einlegen
-    intersection() { base_final(); translate([-1, -1, 0]) cube([L + 2, W + 2, floor_t + 3]); }
+    intersection() { base_box(); translate([-1, -1, 0]) cube([L + 2, W + 2, floor_t + 3]); }
 } else if (part == "check") {
     color("SteelBlue") base_final();
-    pcb_dummy();
+    translate([0, 0, back_t]) pcb_dummy();
 } else if (part == "back") {
     color("SteelBlue") base_final();
 } else {
     color("SteelBlue") base_final();
-    pcb_dummy();
-    color("Gainsboro", 0.55) translate([0, 0, 14]) lid_assembled();
+    translate([0, 0, back_t]) pcb_dummy();
+    color("Gainsboro", 0.55) translate([0, 0, 14 + back_t]) lid_assembled();
 }

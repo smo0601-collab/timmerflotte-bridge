@@ -1,21 +1,23 @@
-TIMMERFLOTTE-Bridge Gehaeuse v5 – Wandmontage, verschraubt
+TIMMERFLOTTE-Bridge Gehaeuse v5.1 – Wandmontage mit EINER Schraube
 Platine gemessen: 51,5 x 51 mm, Antennen 6,3 mm (S3) / 5,3 mm (H2)
-Aussenmasse ca. 67 x 55 x 18 mm, USB-Kabel nach unten
+Aussenmasse ca. 67 x 55 x 22 mm, USB-Kabel nach unten
 
 DATEIEN
-  base.stl          Unterteil fuer die Wand (2 versenkte Schraubloecher im Boden)
+  base.stl          Unterteil fuer die Wand (Schluesselloch in der Rueckseite)
   base_skadis.stl   Unterteil mit IKEA-SKADIS-Haken (statt base.stl)
   lid.stl           Deckel (fuer beide Unterteile)
   testframe.stl     10-Minuten-Passprobe fuer die Platine
   bohrschablone.pdf Bohrschablone 1:1 (A4, mit 100 % drucken)
 
-WANDMONTAGE
-  1. Bohrschablone mit Wasserwaage an die Wand kleben, 2 Loecher 5 mm bohren,
-     5-mm-Duebel setzen. Lochabstand 34 mm, waagerecht.
-  2. Platine herausnehmen, Unterteil mit 2 Senkkopfschrauben 3,5 x 25-30 mm
-     anschrauben. Die Koepfe liegen versenkt unter der Platine.
-  3. Platine einlegen, Deckel aufsetzen (Pfeil auf dem Deckel zeigt nach oben),
-     mit 4 x M3 x 10 Zylinderkopf verschrauben.
+WANDMONTAGE (eine Schraube, Gehaeuse bleibt zu)
+  1. Bohrschablone an die Wand kleben, am Kreuz 5 mm bohren, 5-mm-Duebel setzen.
+     Die Schraube sitzt mittig, 12 mm unter der Oberkante des Gehaeuses.
+  2. Senkkopfschraube 3,5 x 30 mm (Kopf hoechstens 8 mm breit, 2,5 mm hoch)
+     eindrehen, bis zwischen Wand und Kopf noch ca. 2 mm Luft sind.
+  3. Gehaeuse mit dem runden Loch ueber den Schraubenkopf setzen und 8 mm nach
+     unten schieben. Es haengt dann von selbst gerade.
+     Zu locker: Schraube eine Viertelumdrehung fester. Klemmt: etwas lockerer.
+  Abnehmen: Gehaeuse 8 mm nach oben schieben und abziehen.
   Lueftung: Schlitze in der Unter- und Oberseite und im Deckel – warme Luft
   zieht nach oben ab. Mindestens 2 cm nach oben frei lassen.
 
@@ -25,8 +27,6 @@ SCHRAUBEN DECKEL: 4 x M3 x 10 mm Zylinderkopf (M3 x 12 geht auch).
 
 PASSUNG: Platine liegt mit 0,25 mm Spiel an. Falls sie klemmt: Kanten leicht
   entgraten oder in der .scad-Datei clr = 0.35 setzen.
-  Vor der Montage einmal Platine einlegen: Sie muss flach auf den 4 Eckauflagen
-  liegen und darf die beiden runden Schraubpolster nicht beruehren.
 
 DRUCK (schnell, ohne Stuetzen):
   base.stl        – liegt richtig (Rueckseite auf dem Bett)

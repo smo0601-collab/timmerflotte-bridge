@@ -89,6 +89,7 @@ vent_w = 2.0;
 vent_pitch = 4.0;
 slot_len = 9;
 side_vents = true;     // Schlitze in Unter- und Oberseite (Kamineffekt an der Wand)
+antenna_vents = true;  // Schlitze in den Seitenwänden vor den Antennen
 
 $fn = 40;
 
@@ -134,6 +135,12 @@ function slot_ok(cx, cy) =
 function far_from(v, list, d) = len([for (u = list) if (abs(v - u) < d) 1]) == 0;
 
 back_t = mount == "wall" ? kh_plate : 0;
+// Seitenwand-Schlitze: [Wand-x, y von, y bis] – Antennenbereich der Module im Gehäuse-Rahmen
+function ant_vent_ranges() = let(
+    s3a = b2c([8.5, -ant_s3]), s3b = b2c([26.5, -ant_s3]),
+    h2a = b2c([2.8, pcb_y + ant_h2]), h2b = b2c([16.0, pcb_y + ant_h2]))
+    [[0, min(s3a[1], s3b[1]), max(s3a[1], s3b[1])],
+     [L - wall, min(h2a[1], h2b[1]), max(h2a[1], h2b[1])]];
 kh_x = L/2;
 kh_y_end = W - kh_top;          // Schraube in Endlage
 kh_y_in = kh_y_end - kh_slide;  // Einführloch
@@ -179,6 +186,11 @@ module base_box() {
             for (wy = [0, W - wall], x = [wall + 3 : vent_pitch : L - wall - 3 - vent_w])
                 if (side_slot_ok(x + vent_w/2, wy))
                     translate([x, wy - 0.5, floor_t + 2]) cube([vent_w, wall + 1, H - floor_t - 4.5]);
+        // Schlitze in den Seitenwänden vor den Antennen (S3 links, H2 rechts)
+        if (antenna_vents)
+            for (av = ant_vent_ranges())
+                for (y = [av[1] + 1 : vent_pitch : av[2] - 1 - vent_w])
+                    translate([av[0] - 0.5, y, floor_t + 2]) cube([wall + 1, vent_w, H - floor_t - 4.5]);
         // USB-Ausschnitte (Board-Rahmen: rechts aus der Platine heraus)
         to_case() for (uy = [usb1_y, usb2_y])
             translate([pcb_x - 2, uy - usb_cut[0]/2, top_z + 1.6 - usb_cut[1]/2]) cube([wall + clr + usb_over + 6, usb_cut[0], usb_cut[1]]);

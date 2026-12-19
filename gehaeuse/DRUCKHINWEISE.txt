@@ -1,4 +1,4 @@
-TIMMERFLOTTE-Bridge Gehaeuse v5.1 – Wandmontage mit EINER Schraube
+TIMMERFLOTTE-Bridge Gehaeuse v5.2 – Wandmontage mit EINER Schraube
 Platine gemessen: 51,5 x 51 mm, Antennen 6,3 mm (S3) / 5,3 mm (H2)
 Aussenmasse ca. 67 x 55 x 22 mm, USB-Kabel nach unten
 
@@ -18,7 +18,8 @@ WANDMONTAGE (eine Schraube, Gehaeuse bleibt zu)
      unten schieben. Es haengt dann von selbst gerade.
      Zu locker: Schraube eine Viertelumdrehung fester. Klemmt: etwas lockerer.
   Abnehmen: Gehaeuse 8 mm nach oben schieben und abziehen.
-  Lueftung: Schlitze in der Unter- und Oberseite und im Deckel – warme Luft
+  Lueftung: Schlitze in Unter- und Oberseite, an den Antennen (links/rechts)
+  und im Deckel – warme Luft
   zieht nach oben ab. Mindestens 2 cm nach oben frei lassen.
 
 SCHRAUBEN DECKEL: 4 x M3 x 10 mm Zylinderkopf (M3 x 12 geht auch).

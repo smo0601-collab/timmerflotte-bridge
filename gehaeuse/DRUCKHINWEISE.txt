@@ -1,20 +1,36 @@
-TIMMERFLOTTE-Bridge Gehaeuse v4 – verschraubt, Platine passgenau
+TIMMERFLOTTE-Bridge Gehaeuse v5 – Wandmontage, verschraubt
 Platine gemessen: 51,5 x 51 mm, Antennen 6,3 mm (S3) / 5,3 mm (H2)
-Aussenmasse ca. 67 x 55 x 18 mm, Montage an IKEA SKADIS (USB-Kabel nach unten)
+Aussenmasse ca. 67 x 55 x 18 mm, USB-Kabel nach unten
 
-SCHRAUBEN: 4 x M3 x 10 mm Zylinderkopf (M3 x 12 geht auch).
-  Die Schrauben schneiden ihr Gewinde selbst in die 2,6-mm-Kernloecher der Dome:
+DATEIEN
+  base.stl          Unterteil fuer die Wand (2 versenkte Schraubloecher im Boden)
+  base_skadis.stl   Unterteil mit IKEA-SKADIS-Haken (statt base.stl)
+  lid.stl           Deckel (fuer beide Unterteile)
+  testframe.stl     10-Minuten-Passprobe fuer die Platine
+  bohrschablone.pdf Bohrschablone 1:1 (A4, mit 100 % drucken)
+
+WANDMONTAGE
+  1. Bohrschablone mit Wasserwaage an die Wand kleben, 2 Loecher 5 mm bohren,
+     5-mm-Duebel setzen. Lochabstand 34 mm, waagerecht.
+  2. Platine herausnehmen, Unterteil mit 2 Senkkopfschrauben 3,5 x 25-30 mm
+     anschrauben. Die Koepfe liegen versenkt unter der Platine.
+  3. Platine einlegen, Deckel aufsetzen (Pfeil auf dem Deckel zeigt nach oben),
+     mit 4 x M3 x 10 Zylinderkopf verschrauben.
+  Lueftung: Schlitze in der Unter- und Oberseite und im Deckel – warme Luft
+  zieht nach oben ab. Mindestens 2 cm nach oben frei lassen.
+
+SCHRAUBEN DECKEL: 4 x M3 x 10 mm Zylinderkopf (M3 x 12 geht auch).
+  Sie schneiden ihr Gewinde selbst in die 2,6-mm-Kernloecher:
   beim ersten Eindrehen langsam und gerade, nicht ueberdrehen.
 
-PASSUNG: Die Platine liegt mit 0,25 mm Spiel an Waenden und Schraubdomen an.
-  Falls sie klemmt: Kanten mit Cutter/Feile leicht entgraten
-  oder in der .scad-Datei clr = 0.35 setzen.
+PASSUNG: Platine liegt mit 0,25 mm Spiel an. Falls sie klemmt: Kanten leicht
+  entgraten oder in der .scad-Datei clr = 0.35 setzen.
+  Vor der Montage einmal Platine einlegen: Sie muss flach auf den 4 Eckauflagen
+  liegen und darf die beiden runden Schraubpolster nicht beruehren.
 
-DRUCK (schnell):
-  base.stl – liegt richtig (Oberseite auf dem Bett), ohne Stuetzen
-  lid.stl  – Aussenseite nach unten, ohne Stuetzen
+DRUCK (schnell, ohne Stuetzen):
+  base.stl        – liegt richtig (Rueckseite auf dem Bett)
+  base_skadis.stl – liegt richtig (Oberseite auf dem Bett)
+  lid.stl         – Aussenseite nach unten
   0,28 mm Schicht, 4 Waende, 3 Schichten oben/unten, 10 % Infill
-  Dunkles, undurchsichtiges Filament (sonst scheint die LED durch), kein Metall/Carbon.
-
-Deckel passt nur in einer Richtung (Schraubloecher) – dann sitzt der Lichtschacht
-automatisch ueber der roten LED.
+  Dunkles, undurchsichtiges Filament (sonst scheint die LED durch).

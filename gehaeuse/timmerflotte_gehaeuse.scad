@@ -4,7 +4,10 @@
 //
 //  - Lichtabschirmung: geschlossener Schacht über der roten Power-LED
 //  - Lüftung nur im Deckel (schnell druckbar, keine Brücken in den Wänden)
-//  - IKEA SKÅDIS: 2 Haken (Lochabstand 40 mm), stützfrei druckbar
+//  - Wandmontage (Standard): 2 versenkte Schraublöcher im Boden – erst das leere
+//    Unterteil an die Wand schrauben, dann Platine einlegen, Deckel drauf.
+//    Von außen keine Schrauben sichtbar. Kaminlüftung: Schlitze unten und oben.
+//  - Alternativ IKEA SKÅDIS: 2 Haken (Lochabstand 40 mm), mount = "skadis"
 //  - USB-C (S3 und H2) ausgespart
 //
 //  Platine gemessen: 51,5 x 51 mm, Antennen 6,3 (S3) und 5,3 mm (H2).
@@ -12,13 +15,22 @@
 //  Koordinaten "Board-Rahmen": Ursprung = Platinenecke unten links, wenn die
 //  Platine so liegt wie auf dem Foto (USB-Buchsen rechts, H2 oben links).
 //
-//  part = "base" | "lid" | "preview" | "testframe"
+//  part = "base" | "lid" | "preview" | "testframe" | "back"
 // ============================================================================
 
 part = "preview";
 
 /* [Montage] */
+mount = "wall";        // "wall" = an die Wand schrauben, "skadis" = IKEA-SKÅDIS-Haken
 usb_down = true;       // true: USB-Buchsen zeigen nach unten (Kabel hängt), false: zur Seite
+
+/* [Wandschrauben] Senkkopf 3,5 x 25–30 mm + 5-mm-Dübel */
+wall_screw_d = 3.9;      // Durchgang
+wall_head_d = 7.6;       // Senkkopf-Durchmesser (90°)
+wall_pad_t = 3.2;        // Bodendicke an den Schraublöchern
+wall_pad_d = 11;
+// Lage der Löcher im Board-Rahmen: unter den Funkmodulen, frei von Lötpins
+wall_holes = [[12.0, 10.0], [12.0, 44.0]];
 
 /* [Platine (Board-Rahmen, mm)] */
 pcb_x = 51.5;          // gemessen: Stiftleiste -> USB-Kante
@@ -75,6 +87,7 @@ hook_lip_t = 2.2;
 vent_w = 2.0;
 vent_pitch = 4.0;
 slot_len = 9;
+side_vents = true;     // Schlitze in Unter- und Oberseite (Kamineffekt an der Wand)
 
 $fn = 40;
 
@@ -119,11 +132,24 @@ function slot_ok(cx, cy) =
     len([for (b = bosses) if (near([cx, cy], b2c([b[0], (b[1] + b[2])/2]), vent_w/2 + 4, slot_len/2 + 4)) 1]) == 0;
 function far_from(v, list, d) = len([for (u = list) if (abs(v - u) < d) 1]) == 0;
 
+function wall_hole_c() = [for (h = wall_holes) b2c(h)];
+
+// Lüftungsschlitze in der Unter- (y = 0) und Oberseite (y = W): frei von USB und Schraubdomen
+function side_slot_ok(x, wy) =
+    (wy > 0 || len([for (u = usb_c) if (abs(x - u[0]) < usb_cut[0]/2 + 2.2) 1]) == 0) &&
+    len([for (b = bosses) let(c = b2c([b[0], (b[1] + b[2])/2])) if (abs(x - c[0]) < boss_w/2 + 2.2 && abs(wy - c[1]) < 8) 1]) == 0;
+
 module base() {
-    usb_x = [for (u = usb_c) u[0]];
     difference() {
-        cube([L, W, H]);
+        union() {
+            cube([L, W, H]);
+        }
         translate([wall, wall, floor_t]) cube([in_x, in_y, in_h + 1]);
+        // Lüftung oben und unten (senkrechte Schlitze, beim liegenden Druck nur 2-mm-Brücken)
+        if (side_vents)
+            for (wy = [0, W - wall], x = [wall + 3 : vent_pitch : L - wall - 3 - vent_w])
+                if (side_slot_ok(x + vent_w/2, wy))
+                    translate([x, wy - 0.5, floor_t + 2]) cube([vent_w, wall + 1, H - floor_t - 4.5]);
         // USB-Ausschnitte (Board-Rahmen: rechts aus der Platine heraus)
         to_case() for (uy = [usb1_y, usb2_y])
             translate([pcb_x - 2, uy - usb_cut[0]/2, top_z + 1.6 - usb_cut[1]/2]) cube([wall + clr + usb_over + 6, usb_cut[0], usb_cut[1]]);
@@ -136,8 +162,25 @@ module base() {
         }
     // Auflagen unter der Platine
     to_case() for (s = supports) translate([s[0], s[1], floor_t - 0.01]) cube([s[2], s[3], under + 0.01]);
-    // SKÅDIS-Haken (bündig mit der Oberkante)
-    for (dx = [-skadis_pitch/2, skadis_pitch/2]) translate([L/2 + dx, W, 0]) skadis_hook();
+    if (mount == "wall") {
+        // verstärkter Boden mit Senkung an den Wandschrauben (Kopf liegt 0,3 mm unter der Oberfläche)
+        for (c = wall_hole_c())
+            translate([c[0], c[1], 0]) difference() {
+                cylinder(d = wall_pad_d, h = wall_pad_t);
+                translate([0, 0, -1]) cylinder(d = wall_screw_d, h = wall_pad_t + 2);
+                translate([0, 0, wall_pad_t - 0.3 - wall_head_d/2]) cylinder(d1 = 0, d2 = wall_head_d, h = wall_head_d/2 + 0.01);
+                translate([0, 0, wall_pad_t - 0.31]) cylinder(d = wall_head_d, h = 1);
+            }
+    } else {
+        // SKÅDIS-Haken (bündig mit der Oberkante)
+        for (dx = [-skadis_pitch/2, skadis_pitch/2]) translate([L/2 + dx, W, 0]) skadis_hook();
+    }
+}
+
+// Durchgangslöcher im Boden (aus base() herausgeschnitten)
+module wall_cut() {
+    if (mount == "wall")
+        for (c = wall_hole_c()) translate([c[0], c[1], -1]) cylinder(d = wall_screw_d, h = floor_t + 2);
 }
 
 module lid_assembled() {
@@ -162,7 +205,7 @@ module lid_assembled() {
         to_case() for (b = bosses) translate([b[0], (b[1] + b[2])/2, H - 1]) cylinder(d = screw_hole, h = lid_t + 2);
         // Tasterlöcher
         to_case() for (b = buttons) translate([b[0], b[1], top_z]) cylinder(d = button_d, h = H);
-        // Beschriftung + Pfeil (zeigt nach oben = Seite der SKÅDIS-Haken)
+        // Beschriftung + Pfeil (zeigt nach oben; USB-Kabel unten)
         translate([L/2 - 4, W - 4.5, H + lid_t - 0.6]) linear_extrude(1)
             text("TIMMERFLOTTE", size = 3, halign = "center", valign = "center", font = "Liberation Sans:style=Bold");
         translate([L/2 + 17, W - 4.5, H + lid_t - 0.6]) linear_extrude(1)
@@ -185,18 +228,23 @@ module pcb_dummy() {
 }
 
 // ---------------------------------------------------------------- Ausgabe
+module base_final() { difference() { base(); wall_cut(); } }
+
 if (part == "base") {
-    translate([0, 0, W]) rotate([-90, 0, 0]) base();
+    if (mount == "wall") base_final();                              // liegend, Rückseite aufs Bett
+    else translate([0, 0, W]) rotate([-90, 0, 0]) base_final();     // auf der Oberseite stehend (Haken)
 } else if (part == "lid") {
     lid_print();
 } else if (part == "testframe") {
     // 10-Minuten-Passprobe: Boden + niedriger Rahmen, Platine einlegen
-    intersection() { base(); translate([-1, -1, 0]) cube([L + 2, W + 2, floor_t + 3]); }
+    intersection() { base_final(); translate([-1, -1, 0]) cube([L + 2, W + 2, floor_t + 3]); }
 } else if (part == "check") {
-    color("SteelBlue") base();
+    color("SteelBlue") base_final();
     pcb_dummy();
+} else if (part == "back") {
+    color("SteelBlue") base_final();
 } else {
-    color("SteelBlue") base();
+    color("SteelBlue") base_final();
     pcb_dummy();
     color("Gainsboro", 0.55) translate([0, 0, 14]) lid_assembled();
 }

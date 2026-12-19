@@ -26,7 +26,7 @@ Sensor ──Thread──► ESP32-H2 ──UART──► ESP32-S3 ──WLAN─
 | **Weitere Adressen** | HTTP-Aufrufe bei Alarm/Entwarnung (z. B. Shelly/Tasmota-Lampe). Platzhalter `{name}`, `{what}`, `{value}`, Basic-Auth über `http://user:pass@host/…`, `.local`-Namen per mDNS. |
 | **Sicherheit** | Passwortschutz der Oberfläche (HTTP Basic Auth). Vergessen? Konsole: `webpass` |
 | **Updates** | Firmware-Update direkt im Browser, mit automatischem Zurückspringen, falls eine neue Version nicht startet |
-| **Gehäuse** | 3D-Druck mit IKEA-SKÅDIS-Haken, Lichtschacht über der roten LED, M3-verschraubt (`gehaeuse/`) |
+| **Gehäuse** | 3D-Druck für die Wand (2 versenkte Schrauben im Boden, Bohrschablone als PDF) oder mit IKEA-SKÅDIS-Haken, Kaminlüftung, Lichtschacht über der roten LED, M3-verschraubt (`gehaeuse/`) |
 
 ## Hardware
 

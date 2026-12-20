@@ -33,4 +33,12 @@ menu "TIMMERFLOTTE Bridge"
         int "S3-Pin TX (verbunden mit H2 RX)"
         default 18
 
+config TF_WIFI_MAX_TX_QDBM
+    int "Max. WLAN-Sendeleistung (0,25 dBm)"
+    range 34 80
+    default 60
+    help
+        60 = 15 dBm statt 20 dBm: deutlich kleinere Stromspitzen, damit die Bridge auch
+        an einfachen USB-Netzteilen stabil läuft. Reicht in Wohnungen fast immer.
+
 endmenu

@@ -182,7 +182,11 @@
 <body>
 <header>
   <h1>Raumklima <small>IKEA-Sensoren über ESP32 · ohne Hub</small></h1>
-  <span class="chip" id="threadChip"><span class="dot"></span><span>Thread …</span></span>
+  <span style="display:flex;gap:8px;flex-wrap:wrap">
+    <span class="chip" id="powerChip" hidden style="color:var(--bad);border-color:var(--bad)" title="Die Bridge ist wegen zu
+      niedriger Spannung neu gestartet. Stärkeres USB-Netzteil (mind. 1 A) oder kürzeres Kabel verwenden.">⚠ Netzteil zu schwach</span>
+    <span class="chip" id="threadChip"><span class="dot"></span><span>Thread …</span></span>
+  </span>
 </header>
 
 <main>
@@ -331,6 +335,7 @@
     <p class="al-hint" style="margin-top:10px">Neue Version (<code>timmerflotte_bridge.bin</code> aus dem Release) auswählen
       und hochladen. WLAN, Sensoren und Einstellungen bleiben erhalten. Startet die neue Version nicht richtig,
       kehrt die Bridge beim nächsten Neustart automatisch zur bisherigen Version zurück.</p>
+    <p class="al-hint" id="fwBoot"></p>
     <div class="fw-row">
       <input type="file" id="fwFile" accept=".bin">
       <button class="primary" id="fwBtn">Hochladen &amp; installieren</button>
@@ -1186,6 +1191,13 @@ async function loadVersion() {
     $("#fwVer").textContent = "Version " + v.version;
     $("#fwVer").title = `gebaut ${v.built} · ESP-IDF ${v.idf} · Slot ${v.partition}`;
     if (!v.ota) fwMsg("Diese Installation hat noch keinen Update-Platz – einmalig per USB flashen.", "err");
+    if (v.reset) {
+      const up = v.uptime_s != null ? ` · läuft seit ${fmtDur(v.uptime_s)}` : "";
+      const bo = v.brownouts ? ` · Neustarts wegen Unterspannung bisher: ${v.brownouts}` : "";
+      const tx = v.wifi_tx_dbm != null ? ` · WLAN-Sendeleistung ${String(v.wifi_tx_dbm).replace(".", ",")} dBm` : "";
+      $("#fwBoot").textContent = `Letzter Neustart: ${v.reset}${up}${bo}${tx}`;
+    }
+    $("#powerChip").hidden = !v.brownout;
     return v;
   } catch (e) { return null; }
 }

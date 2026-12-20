@@ -20,6 +20,8 @@
  * Alle Pfade sind per HTTP Basic Auth geschützt, sobald ein Passwort gesetzt ist.
  */
 #include "web_server.h"
+#include <nvs.h>
+#include <esp_wifi.h>
 #include "sensor_manager.h"
 #include "web_auth.h"
 #include "alerts.h"
@@ -412,6 +414,34 @@ static esp_err_t version_get(httpd_req_t *req)
     cJSON_AddStringToObject(o, "idf", d->idf_ver);
     cJSON_AddStringToObject(o, "partition", running ? running->label : "?");
     cJSON_AddBoolToObject(o, "ota", next != nullptr);
+    // Grund des letzten Neustarts + Zähler für Unterspannung
+    const char *rr = "unbekannt";
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: rr = "Strom eingeschaltet"; break;
+    case ESP_RST_SW: rr = "Neustart durch Software (z. B. Update)"; break;
+    case ESP_RST_PANIC: rr = "Absturz"; break;
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: rr = "Watchdog (hängengeblieben)"; break;
+    case ESP_RST_BROWNOUT: rr = "Unterspannung – Netzteil zu schwach"; break;
+    case ESP_RST_EXT: rr = "Reset-Taste"; break;
+    case ESP_RST_USB: rr = "über USB"; break;
+    default: break;
+    }
+    cJSON_AddStringToObject(o, "reset", rr);
+    cJSON_AddBoolToObject(o, "brownout", esp_reset_reason() == ESP_RST_BROWNOUT);
+    uint32_t bo = 0;
+    nvs_handle_t h;
+    if (nvs_open("tfbridge", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u32(h, "brownouts", &bo);
+        nvs_close(h);
+    }
+    cJSON_AddNumberToObject(o, "brownouts", bo);
+    cJSON_AddNumberToObject(o, "uptime_s", static_cast<double>(esp_timer_get_time() / 1000000));
+    int8_t txp = 0;
+    if (esp_wifi_get_max_tx_power(&txp) == ESP_OK) {
+        cJSON_AddNumberToObject(o, "wifi_tx_dbm", txp / 4.0);
+    }
     char *s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     esp_err_t r = send_json(req, "200 OK", s ? s : "{}");

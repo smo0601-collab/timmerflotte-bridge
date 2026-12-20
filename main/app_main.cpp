@@ -17,7 +17,9 @@
 #include <time.h>
 #include <esp_ota_ops.h>
 #include <esp_wifi.h>
+#include <nvs.h>
 #include <nvs_flash.h>
+#include <esp_system.h>
 
 #include <esp_matter.h>
 #include <esp_matter_console.h>
@@ -84,6 +86,8 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
                 // Neue Firmware läuft und die Weboberfläche ist erreichbar: Update bestätigen
                 // (sonst springt der Bootloader beim nächsten Neustart zur alten Version zurück).
                 esp_ota_mark_app_valid_cancel_rollback();
+                // weniger Sendeleistung = kleinere Stromspitzen (schwache USB-Netzteile)
+                esp_wifi_set_max_tx_power(CONFIG_TF_WIFI_MAX_TX_QDBM);
             }
             log_ip_address();
         }
@@ -115,9 +119,27 @@ static void apply_wifi_from_kconfig()
     esp_wifi_connect();
 }
 
+/* Neustarts wegen Unterspannung zählen (Anzeige in der Weboberfläche) */
+static void count_brownouts()
+{
+    if (esp_reset_reason() != ESP_RST_BROWNOUT) {
+        return;
+    }
+    nvs_handle_t h;
+    if (nvs_open("tfbridge", NVS_READWRITE, &h) == ESP_OK) {
+        uint32_t n = 0;
+        nvs_get_u32(h, "brownouts", &n);
+        nvs_set_u32(h, "brownouts", n + 1);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGW("app", "Neustart wegen Unterspannung – Netzteil zu schwach?");
+}
+
 extern "C" void app_main()
 {
     nvs_flash_init();
+    count_brownouts();
 
 #if CONFIG_ENABLE_CHIP_SHELL
     // Serielle Konsole bleibt zum Debuggen aktiv (z. B. "matter esp ot_cli state")

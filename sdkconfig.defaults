@@ -120,3 +120,7 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # Mehr mDNS-Dienste: Thread-Geräte werden per SRP angemeldet und von der Bridge im WLAN
 # angekündigt – mit nur 10 Plätzen sind neue Sensoren nach einigen Kopplungen nicht auffindbar.
 CONFIG_MDNS_MAX_SERVICES=40
+
+# Kleinere Stromspitzen für einfache USB-Netzteile
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=15
+CONFIG_ESP_PHY_REDUCE_TX_POWER=y

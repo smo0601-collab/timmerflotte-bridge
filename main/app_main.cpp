@@ -39,6 +39,7 @@
 #include <common_macros.h>
 
 #include "alerts.h"
+#include <driver/usb_serial_jtag.h>
 #include "boot_log.h"
 #include "sensor_manager.h"
 #include "thread_network.h"
@@ -160,6 +161,46 @@ static void apply_wifi_from_kconfig()
     esp_wifi_connect();
 }
 
+/* USB-Host (PC) vorhanden? Bis zu wait_ms warten. */
+static bool usb_host_present(int wait_ms)
+{
+    for (int t = 0; t <= wait_ms; t += 50) {
+        if (usb_serial_jtag_is_connected()) {
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    return false;
+}
+
+/* Wird der PC später getrennt, darf die Konsole (Priorität 5) nicht alles blockieren:
+ * ohne Host auf niedrigste Priorität, mit Host wieder normal. */
+static void console_guard_cb(void *)
+{
+    static TaskHandle_t console = nullptr;
+    if (!console) {
+        console = xTaskGetHandle("console");
+        if (!console) {
+            return;
+        }
+    }
+    const UBaseType_t want = usb_serial_jtag_is_connected() ? 5 : tskIDLE_PRIORITY;
+    if (uxTaskPriorityGet(console) != want) {
+        vTaskPrioritySet(console, want);
+    }
+}
+
+static void start_console_guard()
+{
+    static esp_timer_handle_t t;
+    const esp_timer_create_args_t args = {.callback = console_guard_cb, .arg = nullptr,
+                                          .dispatch_method = ESP_TIMER_TASK, .name = "conguard",
+                                          .skip_unhandled_events = true};
+    if (esp_timer_create(&args, &t) == ESP_OK) {
+        esp_timer_start_periodic(t, 500ULL * 1000);
+    }
+}
+
 /* Neustarts wegen Unterspannung zählen (Anzeige in der Weboberfläche) */
 static void count_brownouts()
 {
@@ -204,7 +245,9 @@ extern "C" void app_main()
     count_brownouts();
 
 #if CONFIG_ENABLE_CHIP_SHELL
-    // Serielle Konsole bleibt zum Debuggen aktiv (z. B. "matter esp ot_cli state")
+    // Serielle Konsole nur mit PC: ohne USB-Host liefert read() in ESP-IDF 5.4 sofort -1
+    // (IDF-14303), die Matter-Shell dreht dann ohne Pause und blockiert den Start.
+    if (usb_host_present(1500)) {
     esp_matter::console::diagnostics_register_commands();
     esp_matter::console::wifi_register_commands();
     esp_matter::console::factoryreset_register_commands();
@@ -215,6 +258,10 @@ extern "C" void app_main()
 #ifdef CONFIG_OPENTHREAD_BORDER_ROUTER
     esp_matter::console::otcli_register_commands();
 #endif
+    start_console_guard();
+    } else {
+        ESP_LOGI(TAG, "Kein PC an USB – serielle Konsole bleibt aus");
+    }
 #endif
 
     // Vor esp_matter::start(): der Webserver startet beim WLAN-Connect und braucht beides

@@ -46,6 +46,10 @@ def mock_events(sid):
     return [e for e in ev if e[0] < now]
 
 
+online = {"current": "1.6.6", "latest": "", "available": False, "asset": "", "notes": "", "state": "idle",
+          "error": "", "progress": 0, "checked": 0}
+
+
 sensors = {
     "1001": {"name": "Wohnzimmer", "base_t": 21.4, "base_h": 46.0, "battery": 92.5, "online": True},
     "1002": {"name": "Bad", "base_t": 22.8, "base_h": 66.0, "battery": 18.0, "online": True},
@@ -140,6 +144,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/state":
             self.send(200, state())
+        elif url.path == "/api/online":
+            if online["state"] == "checking":
+                online.update(state="idle", latest="1.7.0", available=True, checked=int(time.time()),
+                              asset="timmerflotte_bridge_v1.7.0.bin", notes="## Neu\n- Online-Update über WLAN")
+            elif online["state"] == "downloading":
+                online["progress"] = min(100, online["progress"] + 20)
+                if online["progress"] >= 100:
+                    online["state"] = "done"
+            self.send(200, online)
         elif url.path == "/api/version":
             self.send(200, {"version": "1.1.0", "built": "Dec 12 2026 18:40:00", "idf": "v5.4.5",
                             "partition": "ota_0", "ota": True, "reset": "Unterspannung – Netzteil zu schwach",
@@ -189,6 +202,12 @@ class Handler(BaseHTTPRequestHandler):
             body.pop("wc_pass", None)
             alerts.update(body)
             alerts["pass_set"] = alerts["pass_set"] or bool(pw)
+            return self.send(200, {"ok": True})
+        if path == "/api/online/check":
+            online["state"] = "checking"
+            return self.send(200, {"ok": True})
+        if path == "/api/online/install":
+            online.update(state="downloading", progress=0)
             return self.send(200, {"ok": True})
         if path == "/api/alerts/hooktest":
             q = parse_qs(urlparse(self.path).query)

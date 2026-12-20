@@ -39,6 +39,7 @@
 #include <common_macros.h>
 
 #include "alerts.h"
+#include "online_update.h"
 #include <driver/usb_serial_jtag.h>
 #include "boot_log.h"
 #include "sensor_manager.h"
@@ -130,6 +131,7 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
                 // weniger Sendeleistung = kleinere Stromspitzen (schwache USB-Netzteile)
                 apply_tx_power();
                 boot_log_stage(BOOT_STAGE_WEB);
+                online_update_init(); // sucht 1 min später und dann alle 12 h nach neuen Versionen
             }
             log_ip_address();
         }
@@ -210,25 +212,29 @@ static void count_brownouts()
         uint8_t streak = 0;
         nvs_get_u8(h, "bo_streak", &streak);
         if (brownout) {
-            uint32_t n = 0;
-            nvs_get_u32(h, "brownouts", &n);
-            nvs_set_u32(h, "brownouts", n + 1);
             if (streak < 10) streak++;
+            // Ein einzelner „Brownout“ beim Einstecken ist beim ESP32-S3 normal (Spannung steigt
+            // erst an). Als echtes Netzteil-Problem zählt erst der 2. in Folge ohne stabilen Lauf.
+            if (streak >= 2) {
+                uint32_t n = 0;
+                nvs_get_u32(h, "brownouts2", &n);
+                nvs_set_u32(h, "brownouts2", n + 1);
+            }
         } else {
             streak = 0;
         }
         nvs_set_u8(h, "bo_streak", streak);
         nvs_commit(h);
         nvs_close(h);
-        s_bo_streak = streak;
+        s_bo_streak = streak >= 2 ? streak - 1 : 0; // Sanftstart-Stufe
     }
     // Sendeleistung je nach Anzahl der Fehlstarts: 15 -> 13 -> 11 -> 8,5 dBm
     static const int8_t kStep[] = {CONFIG_TF_WIFI_MAX_TX_QDBM, 52, 44, 34};
     const int8_t want = kStep[s_bo_streak < 3 ? s_bo_streak : 3];
     s_tx_qdbm = want < CONFIG_TF_WIFI_MAX_TX_QDBM ? want : CONFIG_TF_WIFI_MAX_TX_QDBM;
-    if (brownout) {
-        ESP_LOGW("app", "Neustart wegen Unterspannung (%u. in Folge) – Sanftstart, WLAN max. %.1f dBm",
-                 s_bo_streak, s_tx_qdbm / 4.0);
+    if (s_bo_streak) {
+        ESP_LOGW("app", "Wiederholte Unterspannung – Sanftstart Stufe %u, WLAN max. %.1f dBm", s_bo_streak,
+                 s_tx_qdbm / 4.0);
     }
     // Netzteil nach dem Einstecken zur Ruhe kommen lassen, bevor WLAN/BLE/Thread starten
     const int delay_ms = 400 + 1500 * (s_bo_streak < 4 ? s_bo_streak : 4);

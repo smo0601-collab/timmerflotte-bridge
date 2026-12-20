@@ -20,6 +20,7 @@ Sensor ──Thread──► ESP32-H2 ──UART──► ESP32-S3 ──WLAN─
 | **MYGGBETT** | Tür/Fenster offen oder geschlossen, seit wann |
 | **KLIPPBOK** | Trocken oder Wasser erkannt (Karte wird rot) |
 | **Verlauf** | 24 h im 5-Minuten-Raster (~14 Tage gespeichert), Woche/Monat/Jahr aus Stundenwerten (~1,4 Jahre), CSV-Export. Alles im Flash, übersteht Updates und Stromausfall. |
+| **Online-Update** | Die Bridge sucht alle 12 Stunden auf GitHub nach einem neuen Release und zeigt „Update verfügbar“. Ein Klick lädt die Firmware per WLAN (HTTPS) und installiert sie – mit automatischer Rückkehr zur alten Version, falls die neue nicht startet. Manuelles Hochladen der .bin geht weiterhin. |
 | **Sensordetails** | Klick auf einen Sensor öffnet alle gesammelten Daten: großes Diagramm (Temperatur + Luftfeuchte, 24 h/7 Tage/30 Tage/Jahr) mit Tooltip, Min/Max/Ø mit Uhrzeit, Zeit im Wohlfühlbereich, Werteliste, CSV. Tür/Wasser: Zeitleiste, Anzahl, Dauer, Ereignisliste (jede Änderung wird mit Uhrzeit im Flash gespeichert, ~4000 Ereignisse). |
 | **Benachrichtigungen** | Regeln je Sensortyp (KLIPPBOK Wasser sofort, MYGGBETT Tür zu lange offen, TIMMERFLOTTE Luftfeuchte/Temperatur mit Mindestdauer, alle: Batterie schwach, Sensor stumm). Je Regel und je Sensor wählbar: E-Mail und/oder Aktion. Übersicht der aktiven Alarme. |
 | **E-Mail** | SMTP über SSL/TLS (Port 465), mit Erinnerung, Entwarnung und Testmail. |

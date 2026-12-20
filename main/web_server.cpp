@@ -10,6 +10,9 @@
  *   POST /api/remove           {"node":"1001"}
  *   GET  /api/history?node=ID&range=day|week|month|year
  *   GET  /api/events?node=ID       Zustandswechsel eines Tür-/Wassersensors
+ *   GET  /api/online               Online-Update: installierte/neueste Version, Fortschritt
+ *   POST /api/online/check         auf GitHub nach neuer Version suchen
+ *   POST /api/online/install       neueste Version per WLAN installieren
  *   GET  /api/export.csv?node=ID   alle Stundenwerte als CSV (Excel)
  *   GET  /api/alerts / POST /api/alerts / POST /api/alerts/test   E-Mail-Benachrichtigungen
  *   GET  /api/version          laufende Firmware-Version
@@ -20,6 +23,7 @@
  * Alle Pfade sind per HTTP Basic Auth geschützt, sobald ein Passwort gesetzt ist.
  */
 #include "web_server.h"
+#include "online_update.h"
 #include "boot_log.h"
 
 int8_t app_wifi_tx_qdbm();
@@ -188,6 +192,38 @@ static esp_err_t events_get(httpd_req_t *req)
     esp_err_t r = send_json(req, "200 OK", json);
     free(json);
     return r;
+}
+
+static esp_err_t online_get(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    char *s = online_update_json();
+    esp_err_t r = send_json(req, "200 OK", s ? s : "{}");
+    cJSON_free(s);
+    return r;
+}
+
+static esp_err_t online_check_post(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    online_update_check_now();
+    return send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t online_install_post(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    char err[96] = "";
+    if (online_update_install(err, sizeof(err)) != ESP_OK) {
+        return send_error(req, "409 Conflict", err);
+    }
+    return send_json(req, "200 OK", "{\"ok\":true}");
 }
 
 static esp_err_t pair_post(httpd_req_t *req)
@@ -427,17 +463,20 @@ static esp_err_t version_get(httpd_req_t *req)
     case ESP_RST_INT_WDT:
     case ESP_RST_TASK_WDT:
     case ESP_RST_WDT: rr = "Watchdog (hängengeblieben)"; break;
-    case ESP_RST_BROWNOUT: rr = "Unterspannung – Netzteil zu schwach"; break;
+    case ESP_RST_BROWNOUT:
+        rr = app_brownout_streak() ? "wiederholte Unterspannung – Netzteil zu schwach"
+                                   : "Strom eingeschaltet (kurzer Spannungsanstieg, normal)";
+        break;
     case ESP_RST_EXT: rr = "Reset-Taste"; break;
     case ESP_RST_USB: rr = "über USB"; break;
     default: break;
     }
     cJSON_AddStringToObject(o, "reset", rr);
-    cJSON_AddBoolToObject(o, "brownout", esp_reset_reason() == ESP_RST_BROWNOUT);
+    cJSON_AddBoolToObject(o, "brownout", esp_reset_reason() == ESP_RST_BROWNOUT && app_brownout_streak() > 0);
     uint32_t bo = 0;
     nvs_handle_t h;
     if (nvs_open("tfbridge", NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u32(h, "brownouts", &bo);
+        nvs_get_u32(h, "brownouts2", &bo);
         nvs_close(h);
     }
     cJSON_AddNumberToObject(o, "brownouts", bo);
@@ -582,7 +621,7 @@ esp_err_t web_server_start()
         return ESP_OK;
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 24;
+    config.max_uri_handlers = 30;
     config.recv_wait_timeout = 15;
     config.stack_size = 10240;
     config.lru_purge_enable = true;
@@ -611,6 +650,9 @@ esp_err_t web_server_start()
         {"/api/alerts/hooktest", HTTP_POST, hook_test_post, nullptr},
         {"/api/version", HTTP_GET, version_get, nullptr},
         {"/api/update", HTTP_POST, update_post, nullptr},
+        {"/api/online", HTTP_GET, online_get, nullptr},
+        {"/api/online/check", HTTP_POST, online_check_post, nullptr},
+        {"/api/online/install", HTTP_POST, online_install_post, nullptr},
         {"/api/password", HTTP_POST, password_post, nullptr},
     };
     for (const auto &route : routes) {

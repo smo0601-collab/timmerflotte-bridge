@@ -92,7 +92,7 @@ const char *reason_text(uint8_t r)
     case ESP_RST_INT_WDT:
     case ESP_RST_TASK_WDT:
     case ESP_RST_WDT: return "Watchdog";
-    case ESP_RST_BROWNOUT: return "Unterspannung";
+    case ESP_RST_BROWNOUT: return "Einschalten/Unterspannung";
     case ESP_RST_EXT: return "Reset-Taste";
     case ESP_RST_USB: return "über USB";
     case ESP_RST_DEEPSLEEP: return "Tiefschlaf";

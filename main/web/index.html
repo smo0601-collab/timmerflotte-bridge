@@ -166,6 +166,11 @@
     .wctab td { border: none; padding: 0; width: auto !important; }
     .wctab td:nth-child(2)::before { content: "Alarm"; font-size: 11px; color: var(--muted); display: block; }
     .wctab td:nth-child(3)::before { content: "Entwarnung"; font-size: 11px; color: var(--muted); display: block; } }
+  .online { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-top: 12px; }
+  .onl-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .onl-row .grow { flex: 1; min-width: 200px; }
+  .notes { white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: var(--muted);
+           max-height: 220px; overflow: auto; margin: 6px 0 0; }
   .al-active { margin: 12px 0 0; display: flex; flex-direction: column; gap: 6px; }
   .al-active .alarm { border: 1px solid var(--bad); color: var(--bad); border-radius: 12px; padding: 8px 12px; font-size: 14px; }
   .al-active .none { color: var(--muted); font-size: 13px; }
@@ -183,6 +188,8 @@
 <header>
   <h1>Raumklima <small>IKEA-Sensoren über ESP32 · ohne Hub</small></h1>
   <span style="display:flex;gap:8px;flex-wrap:wrap">
+    <span class="chip" id="updChip" hidden style="color:var(--accent);border-color:var(--accent);cursor:pointer"
+      title="Neue Firmware auf GitHub – zum Installieren klicken">⬆ Update verfügbar</span>
     <span class="chip" id="powerChip" hidden style="color:var(--bad);border-color:var(--bad)" title="Die Bridge ist wegen zu
       niedriger Spannung neu gestartet. Stärkeres USB-Netzteil (mind. 1 A) oder kürzeres Kabel verwenden.">⚠ Netzteil zu schwach</span>
     <span class="chip" id="threadChip"><span class="dot"></span><span>Thread …</span></span>
@@ -332,9 +339,19 @@
 
   <details class="card add" id="fwBox">
     <summary>Firmware-Update <span id="fwVer" class="chip" style="margin-left:8px;font-weight:400">…</span></summary>
-    <p class="al-hint" style="margin-top:10px">Neue Version (<code>timmerflotte_bridge_v….bin</code> aus dem Release) auswählen
-      und hochladen. WLAN, Sensoren und Einstellungen bleiben erhalten. Startet die neue Version nicht richtig,
-      kehrt die Bridge beim nächsten Neustart automatisch zur bisherigen Version zurück.</p>
+    <div class="online" id="onl">
+      <div class="onl-row">
+        <div class="grow"><b id="onlTitle">Online-Update über WLAN</b><div class="al-hint" id="onlText" style="margin:2px 0 0">…</div></div>
+        <button id="onlCheck">Nach Updates suchen</button>
+        <button class="primary" id="onlInstall" hidden>Jetzt installieren</button>
+      </div>
+      <div class="progress" id="onlProg"><div></div></div>
+      <details id="onlNotesBox" hidden><summary style="font-size:13px;color:var(--muted);cursor:pointer">Was ist neu?</summary>
+        <pre id="onlNotes" class="notes"></pre></details>
+    </div>
+    <p class="al-hint" style="margin-top:14px">Oder von Hand: Firmware-Datei (<code>timmerflotte_bridge_v….bin</code> aus dem
+      Release) auswählen und hochladen. WLAN, Sensoren und Einstellungen bleiben erhalten. Startet eine neue Version nicht
+      richtig, kehrt die Bridge beim nächsten Neustart automatisch zur bisherigen Version zurück.</p>
     <p class="al-hint" id="fwBoot"></p>
     <details id="bootLogBox" style="margin:6px 0 12px">
       <summary style="font-size:13px;color:var(--muted);cursor:pointer">Startprotokoll (letzte 12 Starts)</summary>
@@ -1200,7 +1217,7 @@ async function loadVersion() {
     if (!v.ota) fwMsg("Diese Installation hat noch keinen Update-Platz – einmalig per USB flashen.", "err");
     if (v.reset) {
       const up = v.uptime_s != null ? ` · läuft seit ${fmtDur(v.uptime_s)}` : "";
-      const bo = v.brownouts ? ` · Neustarts wegen Unterspannung bisher: ${v.brownouts}` : "";
+      const bo = v.brownouts ? ` · wiederholte Unterspannung bisher: ${v.brownouts}×` : "";
       const tx = v.wifi_tx_dbm != null ? ` · WLAN-Sendeleistung ${String(v.wifi_tx_dbm).replace(".", ",")} dBm` : "";
       const ss = v.softstart ? ` · Sanftstart aktiv (Stufe ${v.softstart})` : "";
       $("#fwBoot").textContent = `Letzter Neustart: ${v.reset}${up}${bo}${tx}${ss}`;
@@ -1215,7 +1232,7 @@ async function loadVersion() {
         if (b.wifi_fails) st += ` · ${b.wifi_fails}× WLAN-Fehler${b.wifi_reason ? ": " + (b.wifi_reason_text || "") + " (" + b.wifi_reason + ")" : ""}`;
         const cells = [b.no + (b.current ? " (jetzt)" : ""), b.reason, st, fmtDur(b.up_s), b.usb ? "ja" : "–"];
         for (const c of cells) { const td = document.createElement("td"); td.textContent = c; tr.append(td); }
-        if (b.reason === "Unterspannung" || b.reason === "Absturz" || b.reason === "Watchdog") tr.style.color = "var(--bad)";
+        if (b.reason === "Absturz" || b.reason === "Watchdog") tr.style.color = "var(--bad)";
         $("#bootLog").append(tr);
       }
     }
@@ -1262,6 +1279,54 @@ $("#fwBtn").addEventListener("click", () => {
   xhr.setRequestHeader("Content-Type", "application/octet-stream");
   xhr.send(f);
 });
+
+/* ---------------------------------------------------------- Online-Update */
+let onlPoll = null;
+function onlRender(o) {
+  const t = $("#onlText"), ins = $("#onlInstall"), chk = $("#onlCheck");
+  const when = o.checked ? new Date(o.checked * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  $("#updChip").hidden = !(o.available && o.state !== "downloading" && o.state !== "done");
+  $("#updChip").textContent = o.available ? `⬆ Update ${o.latest} verfügbar` : "";
+  ins.hidden = !o.available || o.state === "downloading" || o.state === "done";
+  chk.disabled = o.state === "checking" || o.state === "downloading" || o.state === "done";
+  $("#onlProg").style.display = o.state === "downloading" || o.state === "done" ? "block" : "none";
+  $("#onlProg > div").style.width = (o.progress || 0) + "%";
+  if (o.notes) { $("#onlNotesBox").hidden = false; $("#onlNotes").textContent = o.notes; }
+  if (o.state === "checking") t.textContent = "Suche auf GitHub …";
+  else if (o.state === "downloading") t.textContent = `Lade Version ${o.latest} herunter und installiere … ${o.progress || 0} %`;
+  else if (o.state === "done") t.textContent = `Version ${o.latest} installiert – die Bridge startet neu …`;
+  else if (o.state === "error") t.textContent = "Fehler: " + o.error;
+  else if (!o.checked) t.textContent = `Installiert: ${o.current}. Noch nicht gesucht.`;
+  else if (o.available) t.textContent = `Neue Version ${o.latest} verfügbar (installiert: ${o.current}).`;
+  else t.textContent = `Aktuell – Version ${o.current} ist die neueste (geprüft ${when}).`;
+  t.style.color = o.state === "error" ? "var(--bad)" : o.available ? "var(--accent)" : "";
+}
+async function onlLoad() {
+  try { const o = await api("/api/online"); onlRender(o); return o; } catch (e) { return null; }
+}
+function onlWatch() {
+  clearInterval(onlPoll);
+  let gone = 0;
+  onlPoll = setInterval(async () => {
+    const o = await onlLoad();
+    if (!o) { if (++gone > 60) clearInterval(onlPoll); return; }       // Neustart läuft
+    if (gone > 0 || (o.state === "idle" && !o.available && o.current === o.latest)) {
+      if (gone > 0) { clearInterval(onlPoll); $("#onlText").textContent = `Fertig – jetzt läuft Version ${o.current}.`; setTimeout(() => location.reload(), 2500); }
+    }
+    if (o.state === "idle" || o.state === "error") { if (!gone) clearInterval(onlPoll); }
+  }, 1500);
+}
+$("#onlCheck").addEventListener("click", async () => {
+  try { await api("/api/online/check", {}); onlRender({ state: "checking" }); onlWatch(); }
+  catch (e) { $("#onlText").textContent = "Fehler: " + e.message; }
+});
+$("#onlInstall").addEventListener("click", async () => {
+  try { await api("/api/online/install", {}); $("#onlText").textContent = "Download startet …"; onlWatch(); }
+  catch (e) { $("#onlText").textContent = "Fehler: " + e.message; }
+});
+$("#updChip").addEventListener("click", () => { $("#fwBox").open = true; $("#fwBox").scrollIntoView({ behavior: "smooth" }); });
+onlLoad();
+setInterval(onlLoad, 5 * 60 * 1000);
 
 loadVersion();
 

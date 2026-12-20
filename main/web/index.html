@@ -332,7 +332,7 @@
 
   <details class="card add" id="fwBox">
     <summary>Firmware-Update <span id="fwVer" class="chip" style="margin-left:8px;font-weight:400">…</span></summary>
-    <p class="al-hint" style="margin-top:10px">Neue Version (<code>timmerflotte_bridge.bin</code> aus dem Release) auswählen
+    <p class="al-hint" style="margin-top:10px">Neue Version (<code>timmerflotte_bridge_v….bin</code> aus dem Release) auswählen
       und hochladen. WLAN, Sensoren und Einstellungen bleiben erhalten. Startet die neue Version nicht richtig,
       kehrt die Bridge beim nächsten Neustart automatisch zur bisherigen Version zurück.</p>
     <p class="al-hint" id="fwBoot"></p>
@@ -1210,7 +1210,10 @@ async function loadVersion() {
       $("#bootLog").innerHTML = "";
       for (const b of v.bootlog) {
         const tr = document.createElement("tr");
-        const cells = [b.no + (b.current ? " (jetzt)" : ""), b.reason, b.stage, fmtDur(b.up_s), b.usb ? "ja" : "–"];
+        let st = b.stage + (b.stable ? ", lief stabil" : "");
+        if (b.ip_at_s) st += ` (WLAN nach ${b.ip_at_s} s)`;
+        if (b.wifi_fails) st += ` · ${b.wifi_fails}× WLAN-Fehler${b.wifi_reason ? ": " + (b.wifi_reason_text || "") + " (" + b.wifi_reason + ")" : ""}`;
+        const cells = [b.no + (b.current ? " (jetzt)" : ""), b.reason, st, fmtDur(b.up_s), b.usb ? "ja" : "–"];
         for (const c of cells) { const td = document.createElement("td"); td.textContent = c; tr.append(td); }
         if (b.reason === "Unterspannung" || b.reason === "Absturz" || b.reason === "Watchdog") tr.style.color = "var(--bad)";
         $("#bootLog").append(tr);
@@ -1222,7 +1225,7 @@ async function loadVersion() {
 
 $("#fwBtn").addEventListener("click", () => {
   const f = $("#fwFile").files[0];
-  if (!f) return fwMsg("Bitte zuerst die Datei timmerflotte_bridge.bin auswählen.", "err");
+  if (!f) return fwMsg("Bitte zuerst die Firmware-Datei (timmerflotte_bridge_v….bin) auswählen.", "err");
   if (!/\.bin$/i.test(f.name)) return fwMsg("Bitte eine .bin-Datei wählen.", "err");
   const before = $("#fwVer").textContent;
   const xhr = new XMLHttpRequest();

@@ -94,6 +94,12 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
             apply_tx_power(); // vor Suche und Verbindungsaufbau
             boot_log_stage(BOOT_STAGE_WIFI);
         }
+        if (event->Platform.ESPSystemEvent.Base == WIFI_EVENT &&
+            event->Platform.ESPSystemEvent.Id == WIFI_EVENT_STA_DISCONNECTED) {
+            const uint8_t r = event->Platform.ESPSystemEvent.Data.WiFiStaDisconnected.reason;
+            ESP_LOGW(TAG, "WLAN getrennt, Grund %u", r);
+            boot_log_wifi_fail(r);
+        }
         if (event->Platform.ESPSystemEvent.Base == IP_EVENT &&
             event->Platform.ESPSystemEvent.Id == IP_EVENT_STA_GOT_IP) {
             boot_log_stage(BOOT_STAGE_IP);

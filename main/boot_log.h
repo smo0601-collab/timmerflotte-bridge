@@ -17,7 +17,9 @@ enum boot_stage_t : uint8_t {
 
 /** Neuen Eintrag anlegen (früh in app_main, nach nvs_flash_init). */
 void boot_log_start();
-/** Erreichte Stufe festhalten (nur aufsteigend). */
+/** Erreichte Stufe festhalten (jede Stufe einzeln). */
 void boot_log_stage(boot_stage_t stage);
+/** WLAN-Verbindung abgebrochen/gescheitert: Grund (wifi_err_reason_t) festhalten. */
+void boot_log_wifi_fail(uint8_t reason);
 /** JSON-Array der letzten Starts (neueste zuerst). cJSON_free() nach Gebrauch. */
 char *boot_log_json();

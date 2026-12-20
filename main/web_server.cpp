@@ -522,7 +522,7 @@ static esp_err_t update_post(httpd_req_t *req)
                 strncmp(desc.project_name, esp_app_get_description()->project_name, sizeof(desc.project_name)) != 0) {
                 err = ESP_ERR_INVALID_ARG;
                 snprintf(msg, sizeof(msg),
-                         "Das ist keine Bridge-Firmware. Bitte die Datei timmerflotte_bridge.bin wählen.");
+                         "Das ist keine Bridge-Firmware. Bitte die Datei timmerflotte_bridge_v….bin wählen.");
                 break;
             }
             ESP_LOGI(TAG, "Update auf Version %s startet (Slot %s)", desc.version, part->label);

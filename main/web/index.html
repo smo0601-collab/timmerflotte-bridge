@@ -1195,7 +1195,8 @@ async function loadVersion() {
       const up = v.uptime_s != null ? ` · läuft seit ${fmtDur(v.uptime_s)}` : "";
       const bo = v.brownouts ? ` · Neustarts wegen Unterspannung bisher: ${v.brownouts}` : "";
       const tx = v.wifi_tx_dbm != null ? ` · WLAN-Sendeleistung ${String(v.wifi_tx_dbm).replace(".", ",")} dBm` : "";
-      $("#fwBoot").textContent = `Letzter Neustart: ${v.reset}${up}${bo}${tx}`;
+      const ss = v.softstart ? ` · Sanftstart aktiv (Stufe ${v.softstart})` : "";
+      $("#fwBoot").textContent = `Letzter Neustart: ${v.reset}${up}${bo}${tx}${ss}`;
     }
     $("#powerChip").hidden = !v.brownout;
     return v;

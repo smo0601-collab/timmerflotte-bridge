@@ -17,6 +17,9 @@
 #include <time.h>
 #include <esp_ota_ops.h>
 #include <esp_wifi.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <nvs.h>
 #include <nvs_flash.h>
 #include <esp_system.h>
@@ -54,6 +57,30 @@ static void log_ip_address()
     }
 }
 
+/*
+ * Sanftstart für schwache USB-Netzteile: Nach jedem Neustart wegen Unterspannung
+ * wartet die Bridge länger, bevor sie Funk einschaltet, und sendet mit weniger
+ * Leistung. Läuft sie 2 Minuten stabil, gilt beim nächsten Start wieder Normalbetrieb.
+ */
+static uint8_t s_bo_streak = 0;      // Unterspannungs-Neustarts hintereinander
+static int8_t s_tx_qdbm = CONFIG_TF_WIFI_MAX_TX_QDBM;
+
+static void apply_tx_power()
+{
+    esp_wifi_set_max_tx_power(s_tx_qdbm);
+}
+
+static void streak_reset_cb(void *)
+{
+    nvs_handle_t h;
+    if (nvs_open("tfbridge", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "bo_streak", 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "Stromversorgung stabil – nächster Start wieder mit voller Leistung");
+}
+
 static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
 {
     switch (event->Type) {
@@ -61,6 +88,10 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
         ESP_LOGI(TAG, "Interface IP Address changed");
         break;
     case chip::DeviceLayer::DeviceEventType::kESPSystemEvent:
+        if (event->Platform.ESPSystemEvent.Base == WIFI_EVENT &&
+            event->Platform.ESPSystemEvent.Id == WIFI_EVENT_STA_START) {
+            apply_tx_power(); // vor Suche und Verbindungsaufbau
+        }
         if (event->Platform.ESPSystemEvent.Base == IP_EVENT &&
             event->Platform.ESPSystemEvent.Id == IP_EVENT_STA_GOT_IP) {
 #if CONFIG_OPENTHREAD_BORDER_ROUTER
@@ -87,7 +118,7 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
                 // (sonst springt der Bootloader beim nächsten Neustart zur alten Version zurück).
                 esp_ota_mark_app_valid_cancel_rollback();
                 // weniger Sendeleistung = kleinere Stromspitzen (schwache USB-Netzteile)
-                esp_wifi_set_max_tx_power(CONFIG_TF_WIFI_MAX_TX_QDBM);
+                apply_tx_power();
             }
             log_ip_address();
         }
@@ -122,19 +153,39 @@ static void apply_wifi_from_kconfig()
 /* Neustarts wegen Unterspannung zählen (Anzeige in der Weboberfläche) */
 static void count_brownouts()
 {
-    if (esp_reset_reason() != ESP_RST_BROWNOUT) {
-        return;
-    }
+    const bool brownout = esp_reset_reason() == ESP_RST_BROWNOUT;
     nvs_handle_t h;
     if (nvs_open("tfbridge", NVS_READWRITE, &h) == ESP_OK) {
-        uint32_t n = 0;
-        nvs_get_u32(h, "brownouts", &n);
-        nvs_set_u32(h, "brownouts", n + 1);
+        uint8_t streak = 0;
+        nvs_get_u8(h, "bo_streak", &streak);
+        if (brownout) {
+            uint32_t n = 0;
+            nvs_get_u32(h, "brownouts", &n);
+            nvs_set_u32(h, "brownouts", n + 1);
+            if (streak < 10) streak++;
+        } else {
+            streak = 0;
+        }
+        nvs_set_u8(h, "bo_streak", streak);
         nvs_commit(h);
         nvs_close(h);
+        s_bo_streak = streak;
     }
-    ESP_LOGW("app", "Neustart wegen Unterspannung – Netzteil zu schwach?");
+    // Sendeleistung je nach Anzahl der Fehlstarts: 15 -> 13 -> 11 -> 8,5 dBm
+    static const int8_t kStep[] = {CONFIG_TF_WIFI_MAX_TX_QDBM, 52, 44, 34};
+    const int8_t want = kStep[s_bo_streak < 3 ? s_bo_streak : 3];
+    s_tx_qdbm = want < CONFIG_TF_WIFI_MAX_TX_QDBM ? want : CONFIG_TF_WIFI_MAX_TX_QDBM;
+    if (brownout) {
+        ESP_LOGW("app", "Neustart wegen Unterspannung (%u. in Folge) – Sanftstart, WLAN max. %.1f dBm",
+                 s_bo_streak, s_tx_qdbm / 4.0);
+    }
+    // Netzteil nach dem Einstecken zur Ruhe kommen lassen, bevor WLAN/BLE/Thread starten
+    const int delay_ms = 400 + 1500 * (s_bo_streak < 4 ? s_bo_streak : 4);
+    vTaskDelay(pdMS_TO_TICKS(delay_ms));
 }
+
+int8_t app_wifi_tx_qdbm() { return s_tx_qdbm; }
+uint8_t app_brownout_streak() { return s_bo_streak; }
 
 extern "C" void app_main()
 {
@@ -192,4 +243,15 @@ extern "C" void app_main()
 #endif
 
     apply_wifi_from_kconfig();
+
+    // 2 Minuten ohne Unterspannung = stabil
+    if (s_bo_streak) {
+        static esp_timer_handle_t t;
+        const esp_timer_create_args_t args = {.callback = streak_reset_cb, .arg = nullptr,
+                                              .dispatch_method = ESP_TIMER_TASK, .name = "bo_streak",
+                                              .skip_unhandled_events = true};
+        if (esp_timer_create(&args, &t) == ESP_OK) {
+            esp_timer_start_once(t, 120ULL * 1000 * 1000);
+        }
+    }
 }

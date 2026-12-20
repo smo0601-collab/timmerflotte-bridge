@@ -110,6 +110,7 @@ const char *wifi_reason_text(uint8_t r)
     case 203: return "Zuordnung fehlgeschlagen";
     case 200: return "Signal verloren (Beacon-Timeout)";
     case 8: return "vom Router getrennt";
+    case 6: case 7: return "Router kannte die Verbindung nicht mehr";
     case 4: case 205: return "Zeitüberschreitung";
     default: return "Fehler";
     }

@@ -156,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/version":
             self.send(200, {"version": "1.1.0", "built": "Dec 12 2026 18:40:00", "idf": "v5.4.5",
                             "partition": "ota_0", "ota": True, "reset": "Unterspannung – Netzteil zu schwach",
-                            "brownout": True, "brownouts": 3, "uptime_s": 5400, "wifi_tx_dbm": 15,
+                            "brownout": False, "brownouts": 0, "uptime_s": 5400, "wifi_tx_dbm": 15,
                             "softstart": 0, "bootlog": [
                                 {"no": 41, "reason": "Unterspannung", "stage": "lief stabil", "up_s": 5400, "usb": True, "current": True},
                                 {"no": 40, "reason": "Unterspannung", "stage": "WLAN eingeschaltet", "up_s": 6, "usb": False, "current": False},

@@ -20,6 +20,7 @@
  * Alle Pfade sind per HTTP Basic Auth geschützt, sobald ein Passwort gesetzt ist.
  */
 #include "web_server.h"
+#include "boot_log.h"
 
 int8_t app_wifi_tx_qdbm();
 uint8_t app_brownout_streak();
@@ -442,6 +443,12 @@ static esp_err_t version_get(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "brownouts", bo);
     cJSON_AddNumberToObject(o, "uptime_s", static_cast<double>(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(o, "softstart", app_brownout_streak());
+    char *bl = boot_log_json();
+    if (bl) {
+        cJSON *arr = cJSON_Parse(bl);
+        if (arr) cJSON_AddItemToObject(o, "bootlog", arr);
+        cJSON_free(bl);
+    }
     int8_t txp = 0;
     if (esp_wifi_get_max_tx_power(&txp) == ESP_OK) {
         cJSON_AddNumberToObject(o, "wifi_tx_dbm", txp / 4.0);

@@ -336,6 +336,13 @@
       und hochladen. WLAN, Sensoren und Einstellungen bleiben erhalten. Startet die neue Version nicht richtig,
       kehrt die Bridge beim nächsten Neustart automatisch zur bisherigen Version zurück.</p>
     <p class="al-hint" id="fwBoot"></p>
+    <details id="bootLogBox" style="margin:6px 0 12px">
+      <summary style="font-size:13px;color:var(--muted);cursor:pointer">Startprotokoll (letzte 12 Starts)</summary>
+      <div class="d-listwrap" style="margin-top:8px"><table class="d-list"><thead><tr><th>Nr.</th><th>Neustartgrund</th>
+        <th>Erreicht</th><th>Laufzeit</th><th>PC/USB</th></tr></thead><tbody id="bootLog"></tbody></table></div>
+      <p class="al-hint">So prüfst du das Netzteil: Bridge an das Netzteil stecken, 3 Minuten warten, dann wieder an den PC.
+        In dieser Liste stehen danach die Starts am Netzteil (PC/USB = „–“).</p>
+    </details>
     <div class="fw-row">
       <input type="file" id="fwFile" accept=".bin">
       <button class="primary" id="fwBtn">Hochladen &amp; installieren</button>
@@ -1199,6 +1206,16 @@ async function loadVersion() {
       $("#fwBoot").textContent = `Letzter Neustart: ${v.reset}${up}${bo}${tx}${ss}`;
     }
     $("#powerChip").hidden = !v.brownout;
+    if (Array.isArray(v.bootlog)) {
+      $("#bootLog").innerHTML = "";
+      for (const b of v.bootlog) {
+        const tr = document.createElement("tr");
+        const cells = [b.no + (b.current ? " (jetzt)" : ""), b.reason, b.stage, fmtDur(b.up_s), b.usb ? "ja" : "–"];
+        for (const c of cells) { const td = document.createElement("td"); td.textContent = c; tr.append(td); }
+        if (b.reason === "Unterspannung" || b.reason === "Absturz" || b.reason === "Watchdog") tr.style.color = "var(--bad)";
+        $("#bootLog").append(tr);
+      }
+    }
     return v;
   } catch (e) { return null; }
 }

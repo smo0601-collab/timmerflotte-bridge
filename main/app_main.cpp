@@ -39,6 +39,7 @@
 #include <common_macros.h>
 
 #include "alerts.h"
+#include "boot_log.h"
 #include "sensor_manager.h"
 #include "thread_network.h"
 #include "web_auth.h"
@@ -91,9 +92,11 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
         if (event->Platform.ESPSystemEvent.Base == WIFI_EVENT &&
             event->Platform.ESPSystemEvent.Id == WIFI_EVENT_STA_START) {
             apply_tx_power(); // vor Suche und Verbindungsaufbau
+            boot_log_stage(BOOT_STAGE_WIFI);
         }
         if (event->Platform.ESPSystemEvent.Base == IP_EVENT &&
             event->Platform.ESPSystemEvent.Id == IP_EVENT_STA_GOT_IP) {
+            boot_log_stage(BOOT_STAGE_IP);
 #if CONFIG_OPENTHREAD_BORDER_ROUTER
             static bool s_br_initialized = false;
             if (!s_br_initialized) {
@@ -119,6 +122,7 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
                 esp_ota_mark_app_valid_cancel_rollback();
                 // weniger Sendeleistung = kleinere Stromspitzen (schwache USB-Netzteile)
                 apply_tx_power();
+                boot_log_stage(BOOT_STAGE_WEB);
             }
             log_ip_address();
         }
@@ -190,6 +194,7 @@ uint8_t app_brownout_streak() { return s_bo_streak; }
 extern "C" void app_main()
 {
     nvs_flash_init();
+    boot_log_start();
     count_brownouts();
 
 #if CONFIG_ENABLE_CHIP_SHELL
@@ -234,6 +239,7 @@ extern "C" void app_main()
 
     esp_err_t err = esp_matter::start(app_event_cb);
     ABORT_APP_ON_FAILURE(err == ESP_OK, ESP_LOGE(TAG, "Matter-Start fehlgeschlagen: %d", err));
+    boot_log_stage(BOOT_STAGE_MATTER);
 
 #if CONFIG_ESP_MATTER_COMMISSIONER_ENABLE
     esp_matter::lock::chip_stack_lock(portMAX_DELAY);

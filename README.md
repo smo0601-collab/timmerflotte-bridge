@@ -20,6 +20,7 @@ Sensor ──Thread──► ESP32-H2 ──UART──► ESP32-S3 ──WLAN─
 | **MYGGBETT** | Tür/Fenster offen oder geschlossen, seit wann |
 | **KLIPPBOK** | Trocken oder Wasser erkannt (Karte wird rot) |
 | **Verlauf** | 24 h im 5-Minuten-Raster (~14 Tage gespeichert), Woche/Monat/Jahr aus Stundenwerten (~1,4 Jahre), CSV-Export. Alles im Flash, übersteht Updates und Stromausfall. |
+| **Sensordetails** | Klick auf einen Sensor öffnet alle gesammelten Daten: großes Diagramm (Temperatur + Luftfeuchte, 24 h/7 Tage/30 Tage/Jahr) mit Tooltip, Min/Max/Ø mit Uhrzeit, Zeit im Wohlfühlbereich, Werteliste, CSV. Tür/Wasser: Zeitleiste, Anzahl, Dauer, Ereignisliste (jede Änderung wird mit Uhrzeit im Flash gespeichert, ~4000 Ereignisse). |
 | **Benachrichtigungen** | Regeln je Sensortyp (KLIPPBOK Wasser sofort, MYGGBETT Tür zu lange offen, TIMMERFLOTTE Luftfeuchte/Temperatur mit Mindestdauer, alle: Batterie schwach, Sensor stumm). Je Regel und je Sensor wählbar: E-Mail und/oder Aktion. Übersicht der aktiven Alarme. |
 | **E-Mail** | SMTP über SSL/TLS (Port 465), mit Erinnerung, Entwarnung und Testmail. |
 | **Wordclock** | Zeigt Alarme auf der [Wordclock](https://github.com/smo0601-collab/Wordclock): Wort „ALARM“, solange ein Alarm besteht, Laufschrift je Meldung mit Sensorname und Messwert (z. B. „Bad: Luftfeuchte 72 % - lüften!“), eigene Texte je Sensor, Entwarnung einmal (laufende Laufschrift wird abgebrochen). Testknöpfe je Sensor. |

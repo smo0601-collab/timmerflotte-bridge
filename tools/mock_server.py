@@ -18,6 +18,34 @@ from urllib.parse import parse_qs, urlparse
 INDEX = Path(__file__).resolve().parent.parent / "main" / "web" / "index.html"
 START = time.time()
 
+def mock_events(sid):
+    """Erfundene Zustandswechsel für die Vorschau (Tür: 0 = offen, Wasser: 1 = nass)."""
+    import random
+    rnd = random.Random(int(sid, 16))
+    now = int(time.time())
+    t = now - 40 * 86400
+    ev = []
+    door = sensors[sid].get("type") == "contact"
+    if not sensors[sid].get("type") in ("contact", "leak"):
+        return []
+    while t < now - 600:
+        if door:
+            t += rnd.randint(2 * 3600, 20 * 3600)
+            if t >= now - 600:
+                break
+            ev.append([t, 0])
+            t += rnd.randint(60, 1800)
+            ev.append([t, 1])
+        else:
+            t += rnd.randint(5 * 86400, 12 * 86400)
+            if t >= now - 600:
+                break
+            ev.append([t, 1])
+            t += rnd.randint(300, 3600)
+            ev.append([t, 0])
+    return [e for e in ev if e[0] < now]
+
+
 sensors = {
     "1001": {"name": "Wohnzimmer", "base_t": 21.4, "base_h": 46.0, "battery": 92.5, "online": True},
     "1002": {"name": "Bad", "base_t": 22.8, "base_h": 66.0, "battery": 18.0, "online": True},
@@ -124,6 +152,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, rows.encode(), "text/csv; charset=utf-8")
         elif url.path == "/api/auth":
             self.send(200, {"set": auth["set"]})
+        elif url.path == "/api/events":
+            sid = parse_qs(url.query).get("node", [""])[0]
+            if sid not in sensors:
+                return self.send(404, {"ok": False, "error": "Sensor unbekannt"})
+            self.send(200, {"events": mock_events(sid)})
         elif url.path == "/api/history":
             q = parse_qs(url.query)
             sid = q.get("node", [""])[0]

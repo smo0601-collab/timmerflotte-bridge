@@ -32,6 +32,9 @@ char *sensors_state_json();
 /** range: "day" (5-min-Werte aus RAM), "week"/"month" (Stundenwerte), "year" (Tageswerte) */
 char *sensors_history_json(uint64_t node_id, const char *range);
 
+/** Zustandswechsel eines Tür-/Wassersensors: {"events":[[unix,zustand],...]}, aufsteigend. free() nach Gebrauch. */
+char *sensors_events_json(uint64_t node_id);
+
 typedef struct {
     uint64_t node_id;
     char name[TF_NAME_LEN];

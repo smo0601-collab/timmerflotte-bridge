@@ -75,6 +75,44 @@
            background: var(--bg); color: var(--ink); flex: 1 1 230px; }
   .bstate { font-size: 34px; font-weight: 600; line-height: 1.1; letter-spacing: -.01em; }
   .bstate small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-top: 4px; }
+  .grid > .card[data-id] { cursor: pointer; transition: border-color .15s; }
+  .grid > .card[data-id]:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  .more { font-size: 12px; color: var(--accent); margin-top: 8px; }
+  dialog#detail { width: min(920px, 96vw); max-height: 92vh; border: 1px solid var(--line); border-radius: var(--radius);
+                  background: var(--card); color: var(--ink); padding: 0; }
+  dialog#detail::backdrop { background: rgba(0,0,0,.45); }
+  .d-head { position: sticky; top: 0; background: var(--card); z-index: 2; display: flex; justify-content: space-between;
+            align-items: flex-start; gap: 12px; padding: 18px 22px 10px; border-bottom: 1px solid var(--line); }
+  .d-head h2 { margin: 0; font-size: 21px; }
+  .d-head .sub { font-size: 13px; color: var(--muted); }
+  .d-body { padding: 14px 22px 22px; }
+  .d-now { display: flex; gap: 22px; flex-wrap: wrap; align-items: baseline; margin-bottom: 10px; }
+  .d-now .big { font-size: 34px; font-weight: 650; letter-spacing: -.02em; }
+  .d-now .big small { font-size: 14px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+  .d-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
+  .d-tabs button { font-size: 13px; padding: 4px 12px; }
+  .d-tabs button.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
+  .d-chart { position: relative; }
+  .d-chart svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+  .d-chart .axis { font-size: 11px; fill: var(--muted); }
+  .d-chart .grid-l { stroke: var(--line); stroke-width: 1; }
+  .d-tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--card); font-size: 12px;
+           padding: 6px 9px; border-radius: 8px; white-space: nowrap; transform: translate(-50%, -110%); display: none; }
+  .d-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .d-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin: 16px 0; }
+  @media (max-width: 640px) { .d-head, .d-body { padding-left: 14px; padding-right: 14px; } .d-now .big { font-size: 28px; }
+.stat b { font-size: 17px; } }
+  .stat { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .stat b { display: block; font-size: 19px; font-weight: 650; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .d-list { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .d-list th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 8px;
+               position: sticky; top: 0; background: var(--card); }
+  .d-list td { padding: 5px 8px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .d-listwrap { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+  .d-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 8px; align-items: center; }
+  .d-actions .grow { flex: 1; }
   .card.alarm { border-color: var(--bad); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 35%, transparent); }
   .msg { margin-top: 12px; font-size: 14px; display: none; align-items: center; gap: 10px; }
   .msg.show { display: flex; }
@@ -313,6 +351,13 @@
     <div class="msg" id="authMsg"><span></span></div>
   </section>
 </main>
+<dialog id="detail" aria-labelledby="dName">
+  <div class="d-head">
+    <div><h2 id="dName"></h2><div class="sub" id="dSub"></div></div>
+    <button class="icon" id="dClose" aria-label="Schließen">✕</button>
+  </div>
+  <div class="d-body" id="dBody"></div>
+</dialog>
 <footer><span id="footer">–</span> <button class="linkbtn" id="authToggle" hidden>Passwort ändern</button></footer>
 
 <script>
@@ -324,6 +369,8 @@ const chartMode = {};     // id -> "t" | "h"
 const chartRange = {};    // id -> "day" | "week" | "month" | "year"
 const RANGES = [["day", "24 h"], ["week", "Woche"], ["month", "Monat"], ["year", "Jahr"]];
 let lastPairState = "idle";
+let lastSensors = [];
+let alertCfg = null;
 
 async function api(path, body) {
   const opt = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
@@ -447,7 +494,8 @@ function renderSensors(sensors) {
         </div>
         <div class="cmf"></div>
         <div class="meta"><span class="bat"></span><span class="age"></span></div>
-        <div class="chart"></div>`;
+        <div class="chart"></div>
+        <div class="more">Alle Daten ›</div>`;
       grid.appendChild(card);
       loadHistory(s.id);
     }
@@ -515,6 +563,8 @@ async function refresh() {
     const st = await api("/api/state");
     renderThread(st.thread);
     renderSensors(st.sensors);
+    lastSensors = st.sensors;
+    if ($("#detail").open && detail.id) renderDetailHead();
     renderPairing(st.pairing);
     $("#footer").textContent = "Bridge läuft seit " + ago(st.uptime_s).replace("vor ", "") + " · aktualisiert " +
       new Date().toLocaleTimeString("de-DE");
@@ -532,9 +582,315 @@ async function loadHistory(id) {
   } catch (e) { /* nächster Versuch beim nächsten Intervall */ }
 }
 
+
+/* ------------------------------------------------------------ Detailansicht */
+const TYPE_LABEL = { climate: "TIMMERFLOTTE · Temperatur und Luftfeuchte", contact: "MYGGBETT · Tür/Fenster",
+                     leak: "KLIPPBOK · Wassermelder" };
+const detail = { id: null, range: "day", data: null, events: null, showList: false };
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const D_RANGES = [["day", "24 Stunden"], ["week", "7 Tage"], ["month", "30 Tage"], ["year", "Jahr"]];
+const RANGE_S = { day: 86400, week: 7 * 86400, month: 30 * 86400, year: 365 * 86400 };
+
+function fmtTime(sec, withDate = true) {
+  const d = new Date(sec * 1000);
+  const t = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  return withDate ? d.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" }) + " " + t : t;
+}
+function fmtDur(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return s + " s";
+  const min = Math.round(s / 60);
+  if (min < 60) return min + " min";
+  if (min < 1440) { const h = Math.floor(min / 60), m = min % 60; return h + " h" + (m ? " " + m + " min" : ""); }
+  const hrs = Math.round(s / 3600), d = Math.floor(hrs / 24), h = hrs % 24; return d + " Tg" + (h ? " " + h + " h" : "");
+}
+const chartW = () => (window.innerWidth < 640 ? 420 : 860);
+function sensorById(id) { return lastSensors.find(s => s.id === id); }
+
+async function openDetail(id) {
+  detail.id = id; detail.range = "day"; detail.data = null; detail.events = null; detail.showList = false;
+  const dlg = $("#detail");
+  renderDetailHead();
+  $("#dBody").innerHTML = '<p class="sub">Lade Daten …</p>';
+  if (!dlg.open) dlg.showModal();
+  await loadDetail();
+}
+
+function renderDetailHead() {
+  const s = sensorById(detail.id);
+  if (!s) return;
+  $("#dName").textContent = s.name;
+  const [, st] = statusText[s.status] || statusText.offline;
+  $("#dSub").textContent = `${TYPE_LABEL[s.type] || ""} · ${st} · Batterie ${battery(s.battery)} · letzte Meldung ${ago(s.age_s)} · ID ${s.id}`;
+}
+
+async function loadDetail() {
+  const s = sensorById(detail.id);
+  if (!s) return;
+  try {
+    if (s.type === "climate") {
+      detail.data = await api("/api/history?node=" + encodeURIComponent(s.id) + "&range=" + detail.range);
+    } else if (!detail.events) {
+      const r = await api("/api/events?node=" + encodeURIComponent(s.id));
+      // aufeinanderfolgende gleiche Zustände (z. B. nach Neustart) zusammenfassen
+      const ev = [];
+      for (const [t, v] of r.events || []) if (!ev.length || ev[ev.length - 1][1] !== v) ev.push([t, v]);
+      detail.events = ev;
+    }
+    renderDetail();
+  } catch (e) {
+    $("#dBody").innerHTML = `<p class="msg show err"><span>${esc(e.message)}</span></p>`;
+  }
+}
+
+function tabsHtml() {
+  return `<div class="d-tabs">${D_RANGES.map(([k, l]) =>
+    `<button data-drange="${k}" class="${detail.range === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
+}
+
+function renderDetail() {
+  const s = sensorById(detail.id);
+  if (!s) return;
+  if (s.type === "climate") renderClimateDetail(s); else renderEventDetail(s);
+}
+
+/* ---- Klima ---- */
+function statsOf(vals, start, step) {
+  let min = null, max = null, sum = 0, n = 0, tmin = 0, tmax = 0;
+  vals.forEach((v, i) => {
+    if (v == null) return;
+    if (min == null || v < min) { min = v; tmin = start + i * step; }
+    if (max == null || v > max) { max = v; tmax = start + i * step; }
+    sum += v; n++;
+  });
+  return { min, max, avg: n ? sum / n : null, tmin, tmax, n };
+}
+
+function renderClimateDetail(s) {
+  const d = detail.data || { t: [], h: [] };
+  const step = d.interval_s || 300;
+  const start = d.start || (Date.now() / 1000 - d.t.length * step);
+  const T = statsOf(d.t, start, step), H = statsOf(d.h, start, step);
+  const withDate = detail.range !== "day";
+  const hv = d.h.filter(v => v != null);
+  const share = f => hv.length ? Math.round(100 * hv.filter(f).length / hv.length) + " %" : "–";
+  const hiLim = (alertCfg && alertCfg.hum_high) || 65;
+  const cmf = comfort(s.hum);
+  let html = `<div class="d-now">
+      <div class="big" style="color:var(--warm)">${s.temp == null ? "–" : fmt(s.temp)}<small>°C</small></div>
+      <div class="big" style="color:var(--cool)">${s.hum == null ? "–" : fmt(s.hum, 0)}<small>% Luftfeuchte</small></div>
+      ${cmf ? `<span class="comfort" style="--c:${cmf[1]}">${cmf[0]}</span>` : ""}
+    </div>${tabsHtml()}`;
+  if (d.error || T.n + H.n < 2) {
+    html += `<p class="sub">${esc(d.error || "Für diesen Zeitraum liegen noch keine Messwerte vor.")}</p>`;
+  } else {
+    html += `<div class="d-chart" id="dChart">${climateSvg(d, start, step)}<div class="d-tip" id="dTip"></div></div>
+      <div class="d-legend"><span><i style="background:var(--warm)"></i>Temperatur (links)</span>
+        <span><i style="background:var(--cool)"></i>Luftfeuchte (rechts)</span>
+        <span>${fmtTime(start, true)} – ${fmtTime(start + d.t.length * step, true)}</span></div>
+      <div class="stats">
+        <div class="stat"><span>Temperatur Ø</span><b>${fmt(T.avg)} °C</b></div>
+        <div class="stat"><span>Tiefstwert · ${T.min != null ? fmtTime(T.tmin, withDate) : ""}</span><b>${fmt(T.min)} °C</b></div>
+        <div class="stat"><span>Höchstwert · ${T.max != null ? fmtTime(T.tmax, withDate) : ""}</span><b>${fmt(T.max)} °C</b></div>
+        <div class="stat"><span>Luftfeuchte Ø</span><b>${fmt(H.avg, 0)} %</b></div>
+        <div class="stat"><span>Tiefstwert · ${H.min != null ? fmtTime(H.tmin, withDate) : ""}</span><b>${fmt(H.min, 0)} %</b></div>
+        <div class="stat"><span>Höchstwert · ${H.max != null ? fmtTime(H.tmax, withDate) : ""}</span><b>${fmt(H.max, 0)} %</b></div>
+        <div class="stat"><span>Zeit im Wohlfühlbereich (40–60 %)</span><b>${share(v => v >= 40 && v <= 60)}</b></div>
+        <div class="stat"><span>Zeit über ${fmt(hiLim, 0)} % (Schimmelgefahr)</span><b>${share(v => v > hiLim)}</b></div>
+      </div>`;
+    html += `<div class="d-actions"><button id="dToggle">${detail.showList ? "Werteliste ausblenden" : "Werteliste anzeigen"}</button>
+      <button id="dCsv">Diese Ansicht als CSV</button><button id="dCsvAll">Alle Stundenwerte als CSV</button></div>`;
+    if (detail.showList) {
+      const rows = [];
+      for (let i = d.t.length - 1; i >= 0; i--) {
+        if (d.t[i] == null && d.h[i] == null) continue;
+        rows.push(`<tr><td>${fmtTime(start + i * step, true)}</td><td>${fmt(d.t[i])} °C</td><td>${fmt(d.h[i], 0)} %</td></tr>`);
+      }
+      html += `<div class="d-listwrap"><table class="d-list"><thead><tr><th>Zeit</th><th>Temperatur</th><th>Luftfeuchte</th></tr></thead>
+        <tbody>${rows.join("")}</tbody></table></div>`;
+    }
+  }
+  $("#dBody").innerHTML = html;
+  bindChartHover(d, start, step);
+}
+
+function climateSvg(d, start, step) {
+  const W = chartW(), Hh = W < 600 ? 230 : 280, L = 40, Rm = 38, Tm = 12, B = 28, n = Math.max(d.t.length - 1, 1);
+  const ext = (a, pad) => { const v = a.filter(x => x != null); if (!v.length) return [0, 1];
+    let lo = Math.min(...v), hi = Math.max(...v); if (hi - lo < pad) { const m = (hi + lo) / 2; lo = m - pad / 2; hi = m + pad / 2; }
+    const p = (hi - lo) * 0.08; return [lo - p, hi + p]; };
+  const [t0, t1] = ext(d.t, 2), [h0, h1] = ext(d.h, 6);
+  const x = i => L + (i / n) * (W - L - Rm);
+  const yT = v => Tm + (1 - (v - t0) / (t1 - t0)) * (Hh - Tm - B);
+  const yH = v => Tm + (1 - (v - h0) / (h1 - h0)) * (Hh - Tm - B);
+  const path = (a, y) => { let p = "", on = false; a.forEach((v, i) => { if (v == null) { on = false; return; }
+    p += (on ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); on = true; }); return p; };
+  let g = "";
+  for (let k = 0; k <= 4; k++) {
+    const yy = Tm + k * (Hh - Tm - B) / 4;
+    const tv = t1 - k * (t1 - t0) / 4, hv = h1 - k * (h1 - h0) / 4;
+    g += `<line class="grid-l" x1="${L}" x2="${W - Rm}" y1="${yy}" y2="${yy}"/>
+      <text class="axis" x="${L - 6}" y="${yy + 4}" text-anchor="end">${fmt(tv)}°</text>
+      <text class="axis" x="${W - Rm + 6}" y="${yy + 4}">${fmt(hv, 0)}%</text>`;
+  }
+  const ticks = W < 600 ? 3 : 6;
+  for (let k = 0; k <= ticks; k++) {
+    const i = Math.round(k * n / ticks), sec = start + i * step;
+    const lab = detail.range === "day" ? fmtTime(sec, false)
+      : new Date(sec * 1000).toLocaleDateString("de-DE", detail.range === "year" ? { month: "short" } : { day: "2-digit", month: "2-digit" });
+    g += `<text class="axis" x="${x(i)}" y="${Hh - 8}" text-anchor="middle">${lab}</text>`;
+  }
+  return `<svg viewBox="0 0 ${W} ${Hh}" id="dSvg">${g}
+    <path d="${path(d.h, yH)}" fill="none" stroke="var(--cool)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="${path(d.t, yT)}" fill="none" stroke="var(--warm)" stroke-width="2.2" stroke-linejoin="round"/>
+    <line id="dCursor" y1="${Tm}" y2="${Hh - B}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/>
+    <rect id="dHit" x="${L}" y="0" width="${W - L - Rm}" height="${Hh}" fill="transparent"/></svg>`;
+}
+
+function bindChartHover(d, start, step) {
+  const svg = $("#dSvg"), tip = $("#dTip");
+  if (!svg) return;
+  const W = chartW(), L = 40, Rm = 38, n = Math.max(d.t.length - 1, 1);
+  const move = ev => {
+    const r = svg.getBoundingClientRect();
+    const cx = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
+    const vx = cx * W / r.width;
+    const i = Math.max(0, Math.min(d.t.length - 1, Math.round((vx - L) / (W - L - Rm) * n)));
+    const px = (L + i / n * (W - L - Rm)) * r.width / W;
+    const cur = $("#dCursor"); cur.setAttribute("x1", L + i / n * (W - L - Rm)); cur.setAttribute("x2", L + i / n * (W - L - Rm));
+    cur.setAttribute("visibility", "visible");
+    tip.style.display = "block"; tip.style.left = px + "px"; tip.style.top = "40px";
+    tip.textContent = `${fmtTime(start + i * step, true)} · ${fmt(d.t[i])} °C · ${fmt(d.h[i], 0)} %`;
+  };
+  const leave = () => { tip.style.display = "none"; const c = $("#dCursor"); if (c) c.setAttribute("visibility", "hidden"); };
+  svg.addEventListener("mousemove", move); svg.addEventListener("touchmove", move, { passive: true });
+  svg.addEventListener("touchstart", move, { passive: true });
+  svg.addEventListener("mouseleave", leave); svg.addEventListener("touchend", () => setTimeout(leave, 1500));
+}
+
+/* ---- Tür / Wasser ---- */
+function periods(ev, activeVal, from, to, nowState) {
+  // Zeiträume, in denen der Sensor „aktiv“ war (Tür offen bzw. Wasser), beschnitten auf [from, to]
+  const out = [];
+  let begin = null;
+  for (const [t, v] of ev) {
+    if (v === activeVal && begin == null) begin = t;
+    else if (v !== activeVal && begin != null) { out.push([begin, t]); begin = null; }
+  }
+  if (begin != null) out.push([begin, to]);
+  return out.filter(([a, b]) => b > from && a < to).map(([a, b]) => [Math.max(a, from), Math.min(b, to), a, b]);
+}
+
+function renderEventDetail(s) {
+  const isDoor = s.type === "contact";
+  const activeVal = isDoor ? 0 : 1;          // Tür: false = offen; Wasser: true = nass
+  const word = isDoor ? ["Geöffnet", "Geschlossen", "offen", "Öffnungen"] : ["Wasser erkannt", "Trocken", "nass", "Wasseralarme"];
+  const ev = detail.events || [];
+  const now = Date.now() / 1000, from = now - RANGE_S[detail.range];
+  const per = periods(ev, activeVal, from, now);
+  const started = per.filter(p => p[2] >= from);
+  const total = per.reduce((a, p) => a + (p[1] - p[0]), 0);
+  const longest = per.reduce((m, p) => Math.max(m, p[3] - p[2]), 0);
+  let label = "–", color = "var(--muted)";
+  if (s.state != null) {
+    const active = isDoor ? !s.state : s.state;
+    label = active ? word[0] : word[1];
+    color = active ? (isDoor ? "var(--warn)" : "var(--bad)") : "var(--ok)";
+  }
+  const since = s.state_age_s != null ? "seit " + fmtDur(s.state_age_s) : "";
+  let html = `<div class="d-now"><div class="big" style="color:${color}">${label}<small>${since}</small></div></div>${tabsHtml()}`;
+  if (!ev.length) {
+    html += `<p class="sub">Noch keine Ereignisse gespeichert. Ab jetzt wird jede Änderung mit Uhrzeit festgehalten
+      (bis zu ca. 4000 Ereignisse, bleiben auch nach Neustarts und Updates erhalten).</p>`;
+    $("#dBody").innerHTML = html;
+    return;
+  }
+  html += `<div class="d-chart">${timelineSvg(per, from, now, isDoor ? "var(--warn)" : "var(--bad)")}</div>
+    <div class="d-legend"><span><i style="background:${isDoor ? "var(--warn)" : "var(--bad)"}"></i>${word[2]}</span>
+      <span>${fmtTime(from, true)} – jetzt</span></div>
+    <div class="stats">
+      <div class="stat"><span>${word[3]}</span><b>${started.length}</b></div>
+      <div class="stat"><span>Zeit ${word[2]} gesamt</span><b>${fmtDur(total)}</b></div>
+      <div class="stat"><span>Anteil der Zeit</span><b>${(100 * total / (now - from)).toLocaleString("de-DE", { maximumFractionDigits: 1 })} %</b></div>
+      <div class="stat"><span>Längste Dauer</span><b>${longest ? fmtDur(longest) : "–"}</b></div>
+      <div class="stat"><span>Ø Dauer</span><b>${started.length ? fmtDur(started.reduce((a, p) => a + (p[3] - p[2]), 0) / started.length) : "–"}</b></div>
+      <div class="stat"><span>Gespeichert seit</span><b style="font-size:15px">${fmtTime(ev[0][0], true)}</b></div>
+    </div>`;
+  const rows = [];
+  for (let i = ev.length - 1; i >= 0 && rows.length < 500; i--) {
+    const [t, v] = ev[i];
+    if (t < from) break;
+    const next = i + 1 < ev.length ? ev[i + 1][0] : now;
+    const active = v === activeVal;
+    rows.push(`<tr><td>${fmtTime(t, true)}</td><td style="color:${active ? (isDoor ? "var(--warn)" : "var(--bad)") : "var(--ok)"}">
+      ${active ? word[0] : word[1]}</td><td>${active ? word[2] : (isDoor ? "zu" : "trocken")} für ${fmtDur(next - t)}${i + 1 < ev.length ? "" : " (bis jetzt)"}</td></tr>`);
+  }
+  html += `<div class="d-actions"><b class="grow">Ereignisse</b><button id="dCsvEv">Alle Ereignisse als CSV</button></div>
+    ${rows.length ? `<div class="d-listwrap"><table class="d-list"><thead><tr><th>Zeit</th><th>Ereignis</th><th>Dauer</th></tr></thead>
+      <tbody>${rows.join("")}</tbody></table></div>` : '<p class="sub">Keine Ereignisse in diesem Zeitraum.</p>'}`;
+  $("#dBody").innerHTML = html;
+}
+
+function timelineSvg(per, from, to, color) {
+  const W = chartW(), Hh = 70, L = 8, R = 8, y0 = 10, bh = 30;
+  const x = t => L + (t - from) / (to - from) * (W - L - R);
+  let g = `<rect x="${L}" y="${y0}" width="${W - L - R}" height="${bh}" rx="6" fill="color-mix(in srgb, var(--ok) 18%, transparent)"/>`;
+  for (const [a, b] of per) g += `<rect x="${x(a).toFixed(1)}" y="${y0}" width="${Math.max(1.5, x(b) - x(a)).toFixed(1)}" height="${bh}" fill="${color}"/>`;
+  const ticks = W < 600 ? 3 : detail.range === "week" ? 7 : 6;
+  for (let k = 0; k <= ticks; k++) {
+    const t = from + k * (to - from) / ticks;
+    const lab = detail.range === "day" ? fmtTime(t, false)
+      : new Date(t * 1000).toLocaleDateString("de-DE", detail.range === "year" ? { month: "short" } : { weekday: detail.range === "week" ? "short" : undefined, day: "2-digit", month: "2-digit" });
+    g += `<text class="axis" x="${Math.min(W - 30, Math.max(30, x(t)))}" y="${Hh - 8}" text-anchor="middle">${lab}</text>`;
+  }
+  return `<svg viewBox="0 0 ${W} ${Hh}">${g}</svg>`;
+}
+
+function downloadCsv(name, lines) {
+  const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const csvTime = sec => new Date(sec * 1000).toLocaleString("de-DE");
+const csvNum = (v, d) => v == null ? "" : v.toFixed(d).replace(".", ",");
+
+$("#detail").addEventListener("click", ev => {
+  const dlg = $("#detail");
+  if (ev.target === dlg) { dlg.close(); return; } // Klick auf den Hintergrund
+  const rb = ev.target.closest("[data-drange]");
+  const s = sensorById(detail.id);
+  if (rb) {
+    detail.range = rb.dataset.drange;
+    if (s && s.type === "climate") { $("#dBody").querySelectorAll(".d-tabs button").forEach(b => b.classList.toggle("on", b === rb)); loadDetail(); }
+    else renderDetail();
+    return;
+  }
+  if (!s) return;
+  const safe = s.name.replace(/[^\wäöüÄÖÜß-]+/g, "_");
+  if (ev.target.id === "dToggle") { detail.showList = !detail.showList; renderDetail(); }
+  else if (ev.target.id === "dCsvAll") location.href = "/api/export.csv?node=" + encodeURIComponent(s.id);
+  else if (ev.target.id === "dCsv") {
+    const d = detail.data, step = d.interval_s, start = d.start;
+    const lines = ["Zeit;Temperatur (°C);Luftfeuchte (%)"];
+    d.t.forEach((t, i) => { if (t != null || d.h[i] != null) lines.push(`${csvTime(start + i * step)};${csvNum(t, 2)};${csvNum(d.h[i], 1)}`); });
+    downloadCsv(`${safe}_${detail.range}.csv`, lines);
+  } else if (ev.target.id === "dCsvEv") {
+    const isDoor = s.type === "contact";
+    const lines = ["Zeit;Zustand"];
+    for (const [t, v] of detail.events || []) lines.push(`${csvTime(t)};${isDoor ? (v ? "geschlossen" : "offen") : (v ? "Wasser" : "trocken")}`);
+    downloadCsv(`${safe}_ereignisse.csv`, lines);
+  }
+});
+$("#dClose").addEventListener("click", () => $("#detail").close());
+
 grid.addEventListener("click", async ev => {
   const btn = ev.target.closest("button[data-act]");
-  if (!btn) return;
+  if (!btn) {
+    const c = ev.target.closest(".card[data-id]");
+    if (c && !ev.target.closest(".menu, button, a, input")) openDetail(c.dataset.id);
+    return;
+  }
   const card = btn.closest(".card");
   const id = card.dataset.id;
   const act = btn.dataset.act;
@@ -731,6 +1087,7 @@ function renderAlSensors(c) {
 async function loadAlerts(fillForm) {
   try {
     const c = await api("/api/alerts");
+    alertCfg = c;
     if (fillForm) {
       AL_TEXT.forEach(k => $("#al_" + k).value = c[k] || "");
       AL_NUM.forEach(k => $("#al_" + k).value = c[k] ?? "");

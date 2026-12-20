@@ -9,6 +9,9 @@
  * Die Sensortabelle ist zusätzlich per Mutex geschützt, weil der Webserver sie liest.
  */
 #include "sensor_manager.h"
+
+#include <algorithm>
+#include <inttypes.h>
 #include "history_store.h"
 #include "alerts.h"
 #include "thread_network.h"
@@ -77,6 +80,7 @@ struct node_t {
     uint8_t type;           // tf_type_t
     bool bool_valid, bool_state;
     int64_t bool_change_us; // letzte Zustandsänderung
+    uint32_t ev_last;       // Unix-Zeit des letzten gespeicherten Ereignisses
 
     sub_state_t sub;
     void *sub_cmd;
@@ -253,6 +257,8 @@ void load_nodes()
 
 /* ------------------------------------------------------- Subscriptions */
 
+void log_event_locked(node_t *n, bool state);
+
 void on_attribute(uint64_t node_id, const chip::app::ConcreteDataAttributePath &path, chip::TLV::TLVReader *data)
 {
     if (!data) {
@@ -294,6 +300,7 @@ void on_attribute(uint64_t node_id, const chip::app::ConcreteDataAttributePath &
                 n->bool_valid = true;
                 if (changed) {
                     alerts_kick(); // Wasser/Tür sofort melden, nicht erst beim Minutentakt
+                    log_event_locked(n, v);
                 }
             }
         } else if (path.mClusterId == kClusterPowerSource && path.mAttributeId == kAttrBatPercentRemaining) {
@@ -442,6 +449,31 @@ void watchdog_work(intptr_t)
 void watchdog_timer_cb(void *)
 {
     chip::DeviceLayer::PlatformMgr().ScheduleWork(watchdog_work, 0);
+}
+
+/*
+ * Tür-/Wassersensoren: jede Zustandsänderung als Ereignis im Flash (Bereich der
+ * 5-Minuten-Werte, den diese Sensoren sonst nicht nutzen; ~4000 Ereignisse).
+ * hour = Unix-Zeit in Sekunden, temp = Zustand (0/1), hum = Batterie in 0,01 %.
+ */
+void log_event_locked(node_t *n, bool state)
+{
+    const time_t wall = time(nullptr);
+    if (n->type == TF_TYPE_CLIMATE || !time_valid(wall)) {
+        return;
+    }
+    uint32_t t = static_cast<uint32_t>(wall);
+    if (t <= n->ev_last) {
+        t = n->ev_last + 1;
+    }
+    n->ev_last = t;
+    hist_job_t j = {};
+    j.fine = true;
+    j.node_id = n->node_id;
+    j.rec.hour = t;
+    j.rec.temp = state ? 1 : 0;
+    j.rec.hum = n->batt_valid ? static_cast<uint16_t>(n->batt * 50) : kInvalidHum;
+    xQueueSend(s_hist_queue, &j, 0);
 }
 
 void history_timer_cb(void *)
@@ -890,6 +922,67 @@ void bucket_cb(const hist_rec_t *r, void *p)
 }
 
 } // namespace
+
+namespace {
+struct ev_ctx_t {
+    uint32_t *t;
+    uint8_t *s;
+    int n, max;
+};
+
+void ev_cb(const hist_rec_t *r, void *ctx)
+{
+    auto *c = static_cast<ev_ctx_t *>(ctx);
+    if (r->hour < 1600000000u || c->n >= c->max) {
+        return; // keine Ereignis-Zeit (ältere Daten)
+    }
+    c->t[c->n] = r->hour;
+    c->s[c->n] = r->temp ? 1 : 0;
+    c->n++;
+}
+} // namespace
+
+char *sensors_events_json(uint64_t node_id)
+{
+    lock();
+    node_t *n = find_node_locked(node_id);
+    const bool known = n != nullptr;
+    const uint8_t type = n ? n->type : 0;
+    unlock();
+    if (!known) {
+        return nullptr;
+    }
+    ev_ctx_t c = {};
+    c.max = 4200;
+    c.t = static_cast<uint32_t *>(calloc(c.max, sizeof(uint32_t)));
+    c.s = static_cast<uint8_t *>(calloc(c.max, 1));
+    if (!c.t || !c.s) {
+        free(c.t);
+        free(c.s);
+        return nullptr;
+    }
+    if (type != TF_TYPE_CLIMATE) {
+        history_store_foreach_fine(node_id, ev_cb, &c);
+    }
+    // nach Zeit sortieren (Ringpuffer ist ab der Schreibposition gedreht)
+    int *idx = static_cast<int *>(malloc(sizeof(int) * (c.n ? c.n : 1)));
+    for (int i = 0; i < c.n; i++) idx[i] = i;
+    std::sort(idx, idx + c.n, [&](int a, int b) { return c.t[a] < c.t[b]; });
+    // als kompakter Text: {"events":[[t,s],...]}
+    const size_t cap = 32 + static_cast<size_t>(c.n) * 16;
+    char *out = static_cast<char *>(malloc(cap));
+    if (out) {
+        size_t o = snprintf(out, cap, "{\"events\":[");
+        for (int i = 0; i < c.n; i++) {
+            o += snprintf(out + o, cap - o, "%s[%" PRIu32 ",%u]", i ? "," : "", c.t[idx[i]], c.s[idx[i]]);
+        }
+        snprintf(out + o, cap - o, "]}");
+    }
+    free(idx);
+    free(c.t);
+    free(c.s);
+    return out;
+}
 
 char *sensors_history_json(uint64_t node_id, const char *range)
 {

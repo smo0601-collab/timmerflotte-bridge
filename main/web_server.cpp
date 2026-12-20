@@ -9,6 +9,7 @@
  *   POST /api/rename           {"node":"1001","name":"Küche"}
  *   POST /api/remove           {"node":"1001"}
  *   GET  /api/history?node=ID&range=day|week|month|year
+ *   GET  /api/events?node=ID       Zustandswechsel eines Tür-/Wassersensors
  *   GET  /api/export.csv?node=ID   alle Stundenwerte als CSV (Excel)
  *   GET  /api/alerts / POST /api/alerts / POST /api/alerts/test   E-Mail-Benachrichtigungen
  *   GET  /api/version          laufende Firmware-Version
@@ -159,6 +160,27 @@ static esp_err_t history_get(httpd_req_t *req)
     }
     esp_err_t r = send_json(req, "200 OK", json);
     cJSON_free(json);
+    return r;
+}
+
+static esp_err_t events_get(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    char query[64] = {0};
+    char node[24] = {0};
+    uint64_t node_id = 0;
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "node", node, sizeof(node)) != ESP_OK || !parse_node_id(node, &node_id)) {
+        return send_error(req, "400 Bad Request", "Parameter node fehlt");
+    }
+    char *json = sensors_events_json(node_id);
+    if (!json) {
+        return send_error(req, "404 Not Found", "Sensor unbekannt");
+    }
+    esp_err_t r = send_json(req, "200 OK", json);
+    free(json);
     return r;
 }
 
@@ -519,7 +541,7 @@ esp_err_t web_server_start()
         return ESP_OK;
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 22;
+    config.max_uri_handlers = 24;
     config.recv_wait_timeout = 15;
     config.stack_size = 10240;
     config.lru_purge_enable = true;
@@ -535,6 +557,7 @@ esp_err_t web_server_start()
         {"/", HTTP_GET, index_get, nullptr},
         {"/api/state", HTTP_GET, state_get, nullptr},
         {"/api/history", HTTP_GET, history_get, nullptr},
+        {"/api/events", HTTP_GET, events_get, nullptr},
         {"/api/pair", HTTP_POST, pair_post, nullptr},
         {"/api/pair/cancel", HTTP_POST, pair_cancel_post, nullptr},
         {"/api/rename", HTTP_POST, rename_post, nullptr},

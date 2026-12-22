@@ -10,6 +10,7 @@
  *   POST /api/remove           {"node":"1001"}
  *   GET  /api/history?node=ID&range=day|week|month|year
  *   GET  /api/events?node=ID       Zustandswechsel eines Tür-/Wassersensors
+ *   GET/POST /api/order            Sortierung der Sensorkacheln
  *   GET  /api/online               Online-Update: installierte/neueste Version, Fortschritt
  *   POST /api/online/check         auf GitHub nach neuer Version suchen
  *   POST /api/online/install       neueste Version per WLAN installieren
@@ -147,6 +148,69 @@ static esp_err_t state_get(httpd_req_t *req)
     }
     esp_err_t r = send_json(req, "200 OK", json);
     cJSON_free(json);
+    return r;
+}
+
+/* Sortierung der Sensorkacheln (gilt für alle Geräte): {"sort":"manual","order":["1005",...]} */
+static esp_err_t order_get(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    char buf[600] = "{\"sort\":\"manual\",\"order\":[]}";
+    nvs_handle_t h;
+    if (nvs_open("tfbridge", NVS_READONLY, &h) == ESP_OK) {
+        size_t len = sizeof(buf);
+        if (nvs_get_str(h, "uiorder", buf, &len) != ESP_OK) {
+            strlcpy(buf, "{\"sort\":\"manual\",\"order\":[]}", sizeof(buf));
+        }
+        nvs_close(h);
+    }
+    return send_json(req, "200 OK", buf);
+}
+
+static esp_err_t order_post(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    cJSON *in = read_json_body(req);
+    if (!in) {
+        return send_error(req, "400 Bad Request", "Ungültige Anfrage");
+    }
+    static const char *const kSorts[] = {"manual", "name", "type", "alarm", "temp", "hum"};
+    const cJSON *sort = cJSON_GetObjectItemCaseSensitive(in, "sort");
+    const char *mode = "manual";
+    for (const char *k : kSorts) {
+        if (cJSON_IsString(sort) && strcmp(sort->valuestring, k) == 0) mode = k;
+    }
+    cJSON *out = cJSON_CreateObject();
+    cJSON_AddStringToObject(out, "sort", mode);
+    cJSON *arr = cJSON_AddArrayToObject(out, "order");
+    const cJSON *order = cJSON_GetObjectItemCaseSensitive(in, "order");
+    const cJSON *it;
+    int n = 0;
+    cJSON_ArrayForEach(it, order)
+    {
+        if (cJSON_IsString(it) && strlen(it->valuestring) <= 16 && n++ < 16) {
+            cJSON_AddItemToArray(arr, cJSON_CreateString(it->valuestring));
+        }
+    }
+    cJSON_Delete(in);
+    char *s = cJSON_PrintUnformatted(out);
+    cJSON_Delete(out);
+    esp_err_t err = ESP_ERR_NO_MEM;
+    if (s && strlen(s) < 600) {
+        nvs_handle_t h;
+        err = nvs_open("tfbridge", NVS_READWRITE, &h);
+        if (err == ESP_OK) {
+            err = nvs_set_str(h, "uiorder", s);
+            if (err == ESP_OK) err = nvs_commit(h);
+            nvs_close(h);
+        }
+    }
+    esp_err_t r = err == ESP_OK ? send_json(req, "200 OK", s) : send_error(req, "500 Internal Server Error", "Speichern fehlgeschlagen");
+    cJSON_free(s);
     return r;
 }
 
@@ -621,7 +685,7 @@ esp_err_t web_server_start()
         return ESP_OK;
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 30;
+    config.max_uri_handlers = 32;
     config.recv_wait_timeout = 15;
     config.stack_size = 10240;
     config.lru_purge_enable = true;
@@ -637,6 +701,8 @@ esp_err_t web_server_start()
         {"/", HTTP_GET, index_get, nullptr},
         {"/api/state", HTTP_GET, state_get, nullptr},
         {"/api/history", HTTP_GET, history_get, nullptr},
+        {"/api/order", HTTP_GET, order_get, nullptr},
+        {"/api/order", HTTP_POST, order_post, nullptr},
         {"/api/events", HTTP_GET, events_get, nullptr},
         {"/api/pair", HTTP_POST, pair_post, nullptr},
         {"/api/pair/cancel", HTTP_POST, pair_cancel_post, nullptr},

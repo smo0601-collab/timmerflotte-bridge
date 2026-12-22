@@ -27,6 +27,18 @@
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
   main { max-width: 1100px; margin: 0 auto; padding: 12px 24px 40px; }
+  .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; font-size: 14px; }
+  .toolbar label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .toolbar select { font: inherit; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line);
+                    background: var(--card); color: var(--ink); }
+  .toolbar button { font-size: 13px; padding: 6px 12px; }
+  .toolbar .sub { font-size: 13px; color: var(--muted); }
+  .mover { display: none; gap: 6px; }
+  .grid.reorder .mover { display: flex; }
+  .grid.reorder .card[data-id] { cursor: grab; border-style: dashed; }
+  .grid.reorder .card[data-id] .more { display: none; }
+  .grid .card.dragging { opacity: .45; }
+  .mover button { font-size: 15px; padding: 2px 12px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; }
   .sensor-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -198,6 +210,20 @@
 </header>
 
 <main>
+  <div class="toolbar" id="toolbar" hidden>
+    <label>Sortieren
+      <select id="sortSel">
+        <option value="manual">Eigene Reihenfolge</option>
+        <option value="name">Name (A–Z)</option>
+        <option value="type">Sensortyp</option>
+        <option value="alarm">Alarme zuerst</option>
+        <option value="temp">Temperatur (höchste zuerst)</option>
+        <option value="hum">Luftfeuchte (höchste zuerst)</option>
+      </select>
+    </label>
+    <button id="orderBtn">Reihenfolge ändern</button>
+    <span class="sub" id="orderHint" hidden>Mit ◀ ▶ verschieben oder Kacheln ziehen – dann „Fertig“.</span>
+  </div>
   <div class="grid" id="grid"></div>
 
   <section class="card add">
@@ -525,7 +551,10 @@ function renderSensors(sensors) {
         <div class="cmf"></div>
         <div class="meta"><span class="bat"></span><span class="age"></span></div>
         <div class="chart"></div>
-        <div class="more">Alle Daten ›</div>`;
+        <div class="more">Alle Daten ›</div>
+        <div class="mover"><button data-act="left" aria-label="nach vorn">◀</button>
+          <button data-act="right" aria-label="nach hinten">▶</button></div>`;
+      card.draggable = false;
       grid.appendChild(card);
       loadHistory(s.id);
     }
@@ -563,7 +592,88 @@ function renderSensors(sensors) {
     $(".cmf", card).innerHTML = c ? `<span class="comfort" style="--c:${c[1]}">${c[0]}</span>` : "";
     $(".chart", card).innerHTML = chartHtml(s.id);
   }
+  applyOrder(sensors);
 }
+
+/* ------------------------------------------------------------ Sortierung */
+const sortCfg = { sort: "manual", order: [] };
+let reorderMode = false;
+const TYPE_RANK = { climate: 0, contact: 1, leak: 2 };
+function alarmRank(s) {
+  if (s.type === "leak" && s.state) return 0;                 // Wasser
+  if (s.status !== "active") return 1;                        // nicht erreichbar / verbindet
+  if (s.type === "contact" && s.state === false) return 2;    // offen
+  return 3;
+}
+function sortSensors(list) {
+  const byName = (a, b) => a.name.localeCompare(b.name, "de", { sensitivity: "base" });
+  const num = (v) => (v == null ? -Infinity : v);
+  const idx = id => { const i = sortCfg.order.indexOf(id); return i < 0 ? 1e6 : i; };
+  const arr = list.slice();
+  switch (reorderMode ? "manual" : sortCfg.sort) {
+    case "name": return arr.sort(byName);
+    case "type": return arr.sort((a, b) => (TYPE_RANK[a.type] ?? 9) - (TYPE_RANK[b.type] ?? 9) || byName(a, b));
+    case "alarm": return arr.sort((a, b) => alarmRank(a) - alarmRank(b) || byName(a, b));
+    case "temp": return arr.sort((a, b) => num(b.temp) - num(a.temp) || byName(a, b));
+    case "hum": return arr.sort((a, b) => num(b.hum) - num(a.hum) || byName(a, b));
+    default: return arr.sort((a, b) => idx(a.id) - idx(b.id) || byName(a, b));
+  }
+}
+function applyOrder(sensors) {
+  if (reorderMode) {                       // beim Verschieben nichts umsortieren
+    grid.querySelectorAll(".card[data-id]").forEach(c => c.draggable = true);
+    return;
+  }
+  const want = sortSensors(sensors).map(s => s.id);
+  const have = [...grid.querySelectorAll(".card[data-id]")].map(c => c.dataset.id);
+  if (want.join() === have.join()) return;
+  for (const id of want) grid.appendChild(grid.querySelector(`.card[data-id="${id}"]`));
+}
+function currentDomOrder() { return [...grid.querySelectorAll(".card[data-id]")].map(c => c.dataset.id); }
+async function saveSort() {
+  try { await api("/api/order", { sort: sortCfg.sort, order: sortCfg.order }); } catch (e) { /* später erneut */ }
+}
+async function loadSort() {
+  try { const o = await api("/api/order"); sortCfg.sort = o.sort || "manual"; sortCfg.order = o.order || []; } catch (e) {}
+  $("#sortSel").value = sortCfg.sort;
+  $("#orderBtn").hidden = sortCfg.sort !== "manual";
+  if (lastSensors.length) applyOrder(lastSensors);
+}
+$("#sortSel").addEventListener("change", () => {
+  sortCfg.sort = $("#sortSel").value;
+  if (sortCfg.sort === "manual" && !sortCfg.order.length) sortCfg.order = currentDomOrder();
+  $("#orderBtn").hidden = sortCfg.sort !== "manual";
+  if (reorderMode) toggleReorder();
+  applyOrder(lastSensors);
+  saveSort();
+});
+function toggleReorder() {
+  reorderMode = !reorderMode;
+  grid.classList.toggle("reorder", reorderMode);
+  grid.querySelectorAll(".card[data-id]").forEach(c => c.draggable = reorderMode);
+  $("#orderBtn").textContent = reorderMode ? "Fertig" : "Reihenfolge ändern";
+  $("#orderBtn").classList.toggle("primary", reorderMode);
+  $("#orderHint").hidden = !reorderMode;
+  if (!reorderMode) { sortCfg.order = currentDomOrder(); saveSort(); }
+}
+$("#orderBtn").addEventListener("click", toggleReorder);
+// Ziehen mit der Maus (Desktop)
+let dragCard = null;
+grid.addEventListener("dragstart", ev => {
+  const c = ev.target.closest(".card[data-id]");
+  if (!reorderMode || !c) return;
+  dragCard = c; c.classList.add("dragging"); ev.dataTransfer.effectAllowed = "move";
+});
+grid.addEventListener("dragover", ev => {
+  if (!dragCard) return;
+  ev.preventDefault();
+  const over = ev.target.closest(".card[data-id]");
+  if (!over || over === dragCard) return;
+  const r = over.getBoundingClientRect();
+  const after = (ev.clientX - r.left) > r.width / 2;
+  grid.insertBefore(dragCard, after ? over.nextSibling : over);
+});
+grid.addEventListener("dragend", () => { if (dragCard) dragCard.classList.remove("dragging"); dragCard = null; });
 
 function renderThread(t) {
   const chip = $("#threadChip");
@@ -592,8 +702,9 @@ async function refresh() {
   try {
     const st = await api("/api/state");
     renderThread(st.thread);
-    renderSensors(st.sensors);
     lastSensors = st.sensors;
+    $("#toolbar").hidden = st.sensors.length < 2;
+    renderSensors(st.sensors);
     if ($("#detail").open && detail.id) renderDetailHead();
     renderPairing(st.pairing);
     $("#footer").textContent = "Bridge läuft seit " + ago(st.uptime_s).replace("vor ", "") + " · aktualisiert " +
@@ -916,6 +1027,15 @@ $("#dClose").addEventListener("click", () => $("#detail").close());
 
 grid.addEventListener("click", async ev => {
   const btn = ev.target.closest("button[data-act]");
+  if (btn && (btn.dataset.act === "left" || btn.dataset.act === "right")) {
+    const c = btn.closest(".card[data-id]");
+    const sib = btn.dataset.act === "left" ? c.previousElementSibling : c.nextElementSibling;
+    if (sib && sib.matches(".card[data-id]")) {
+      if (btn.dataset.act === "left") grid.insertBefore(c, sib); else grid.insertBefore(sib, c);
+    }
+    return;
+  }
+  if (reorderMode) return;
   if (!btn) {
     const c = ev.target.closest(".card[data-id]");
     if (c && !ev.target.closest(".menu, button, a, input")) openDetail(c.dataset.id);
@@ -1330,6 +1450,7 @@ onlLoad();
 setInterval(onlLoad, 5 * 60 * 1000);
 
 loadVersion();
+loadSort();
 
 loadAlerts(true);
 loadAuth();

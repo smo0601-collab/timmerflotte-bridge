@@ -46,6 +46,7 @@ def mock_events(sid):
     return [e for e in ev if e[0] < now]
 
 
+ui_order = {"sort": "manual", "order": []}
 online = {"current": "1.6.6", "latest": "", "available": False, "asset": "", "notes": "", "state": "idle",
           "error": "", "progress": 0, "checked": 0}
 
@@ -144,6 +145,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/state":
             self.send(200, state())
+        elif url.path == "/api/order":
+            self.send(200, ui_order)
         elif url.path == "/api/online":
             if online["state"] == "checking":
                 online.update(state="idle", latest="1.7.0", available=True, checked=int(time.time()),
@@ -203,6 +206,9 @@ class Handler(BaseHTTPRequestHandler):
             alerts.update(body)
             alerts["pass_set"] = alerts["pass_set"] or bool(pw)
             return self.send(200, {"ok": True})
+        if path == "/api/order":
+            ui_order.update(sort=body.get("sort", "manual"), order=body.get("order", []))
+            return self.send(200, ui_order)
         if path == "/api/online/check":
             online["state"] = "checking"
             return self.send(200, {"ok": True})

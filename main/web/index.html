@@ -423,7 +423,7 @@ const grid = $("#grid");
 const hist = {};          // "id|range" -> {t:[], h:[], interval_s, start}
 const chartMode = {};     // id -> "t" | "h"
 const chartRange = {};    // id -> "day" | "week" | "month" | "year"
-const RANGES = [["day", "24 h"], ["week", "Woche"], ["month", "Monat"], ["year", "Jahr"]];
+const RANGES = [["day", "24 h"], ["week", "Woche"], ["month", "Monat"], ["year", "Gesamt"]];
 let lastPairState = "idle";
 let lastSensors = [];
 let alertCfg = null;
@@ -729,7 +729,7 @@ const TYPE_LABEL = { climate: "TIMMERFLOTTE · Temperatur und Luftfeuchte", cont
                      leak: "KLIPPBOK · Wassermelder" };
 const detail = { id: null, range: "day", data: null, events: null, showList: false };
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const D_RANGES = [["day", "24 Stunden"], ["week", "7 Tage"], ["month", "30 Tage"], ["year", "Jahr"]];
+const D_RANGES = [["day", "24 Stunden"], ["week", "7 Tage"], ["month", "30 Tage"], ["year", "Gesamt"]];
 const RANGE_S = { day: 86400, week: 7 * 86400, month: 30 * 86400, year: 365 * 86400 };
 
 function fmtTime(sec, withDate = true) {
@@ -942,7 +942,7 @@ function renderEventDetail(s) {
   let html = `<div class="d-now"><div class="big" style="color:${color}">${label}<small>${since}</small></div></div>${tabsHtml()}`;
   if (!ev.length) {
     html += `<p class="sub">Noch keine Ereignisse gespeichert. Ab jetzt wird jede Änderung mit Uhrzeit festgehalten
-      (bis zu ca. 4000 Ereignisse, bleiben auch nach Neustarts und Updates erhalten).</p>`;
+      (bis zu ca. 3000 Ereignisse, bleiben auch nach Neustarts und Updates erhalten).</p>`;
     $("#dBody").innerHTML = html;
     return;
   }

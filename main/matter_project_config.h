@@ -10,6 +10,10 @@
 #endif // CONFIG_ESP_MATTER_COMMISSIONER_ENABLE
 
 // Number of devices a controller can be simultaneously connected to
-#define CHIP_CONFIG_CONTROLLER_MAX_ACTIVE_DEVICES 8
+#define CHIP_CONFIG_CONTROLLER_MAX_ACTIVE_DEVICES 20
 
 #endif // CONFIG_ESP_MATTER_ENABLE_MATTER_SERVER
+
+// Bis zu 16 Sensoren gleichzeitig verbunden (je eine CASE-Sitzung) + Reserve für Kopplung
+#define CHIP_CONFIG_SECURE_SESSION_POOL_SIZE 28
+#define CHIP_CONFIG_DEVICE_MAX_ACTIVE_DEVICES 8

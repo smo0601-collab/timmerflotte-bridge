@@ -11,6 +11,7 @@
 #include "sensor_manager.h"
 
 #include <algorithm>
+#include <esp_attr.h>
 #include <inttypes.h>
 #include "history_store.h"
 #include "alerts.h"
@@ -121,7 +122,7 @@ struct pairing_t {
     int64_t started_us;
 };
 
-node_t s_nodes[TF_MAX_NODES];
+EXT_RAM_BSS_ATTR node_t s_nodes[TF_MAX_NODES]; // im PSRAM (16 × ~1,3 KB)
 pairing_t s_pair;
 uint64_t s_next_node_id = 0x1001;
 SemaphoreHandle_t s_mtx;

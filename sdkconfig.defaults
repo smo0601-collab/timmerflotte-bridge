@@ -124,3 +124,6 @@ CONFIG_MDNS_MAX_SERVICES=40
 # Kleinere Stromspitzen für einfache USB-Netzteile
 CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=15
 CONFIG_ESP_PHY_REDUCE_TX_POWER=y
+
+# Bis zu 16 Batterie-Sensoren direkt an der Bridge (+ Reserve)
+CONFIG_OPENTHREAD_MLE_MAX_CHILDREN=20

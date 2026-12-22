@@ -1,9 +1,13 @@
 /*
- * Layout der Partition "history" (Version 2):
+ * Layout der Partition "history" (Version 3, 16 Sensoren):
  *   0x00000           Header (4 KB): Magic, Version, Node-ID je Slot
- *   0x01000 + n*128K  Slot n (n = 0..7):
- *                       96 KB Stundenwerte   (12288 Datensätze ≈ 1,4 Jahre)
- *                       32 KB 5-Minuten-Werte ( 4096 Datensätze ≈ 14 Tage)
+ *   0x01000 + n*64K   Slot n (n = 0..15):
+ *                       40 KB Stundenwerte   (5120 Datensätze ≈ 7 Monate)
+ *                       24 KB 5-Minuten-Werte (3072 Datensätze ≈ 10 Tage;
+ *                                              bei Tür-/Wassersensoren: Ereignisse)
+ *
+ * Version 2 (8 Sensoren à 128 KB) wird beim ersten Start automatisch umgebaut:
+ * aus Slot n wird Slot 2n, die jeweils neuesten Datensätze bleiben erhalten.
  *
  * Beide Bereiche sind Ringpuffer. Vor dem Beschreiben eines neuen 4-KB-Sektors wird dieser
  * gelöscht – dabei gehen jeweils die ältesten 512 Datensätze verloren.
@@ -11,7 +15,10 @@
 #include "history_store.h"
 #include "sensor_manager.h"
 
+#include <stdlib.h>
 #include <string.h>
+
+#include <nvs.h>
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -24,10 +31,10 @@ static const char *TAG = "history";
 namespace {
 
 constexpr uint32_t kMagic = 0x53484654; // "TFHS"
-constexpr uint32_t kVersion = 2;
+constexpr uint32_t kVersion = 3;
 constexpr size_t kSector = 4096;
 constexpr size_t kHeaderSize = kSector;
-constexpr size_t kSlotSize = 128 * 1024;
+constexpr size_t kSlotSize = 64 * 1024;
 constexpr int kSlots = TF_MAX_NODES;
 constexpr uint32_t kEmpty = 0xFFFFFFFF;
 constexpr uint32_t kRecsPerSector = kSector / sizeof(hist_rec_t);
@@ -37,7 +44,17 @@ struct region_t {
     uint32_t recs;
 };
 // 0 = Stundenwerte, 1 = 5-Minuten-Werte
-constexpr region_t kRegions[2] = {{0, (96 * 1024) / sizeof(hist_rec_t)}, {96 * 1024, (32 * 1024) / sizeof(hist_rec_t)}};
+constexpr region_t kRegions[2] = {{0, (40 * 1024) / sizeof(hist_rec_t)}, {40 * 1024, (24 * 1024) / sizeof(hist_rec_t)}};
+
+// altes Layout (Version 2) für den Umbau
+constexpr int kOldSlots = 8;
+constexpr size_t kOldSlotSize = 128 * 1024;
+constexpr region_t kOldRegions[2] = {{0, (96 * 1024) / 8}, {96 * 1024, (32 * 1024) / 8}};
+struct header_v2_t {
+    uint32_t magic;
+    uint32_t version;
+    uint64_t nodes[kOldSlots];
+};
 
 struct header_t {
     uint32_t magic;
@@ -167,6 +184,75 @@ esp_err_t foreach_region(int region, uint64_t node_id, hist_cb_t cb, void *ctx)
     return slot >= 0 ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
+int cmp_rec(const void *a, const void *b)
+{
+    const uint32_t x = static_cast<const hist_rec_t *>(a)->hour, y = static_cast<const hist_rec_t *>(b)->hour;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/* Version 2 -> 3: jeden alten 128-KB-Slot einlesen, löschen und als neuen Slot 2n schreiben.
+ * Fortschritt steht im NVS ("hs_mig"), damit ein Stromausfall mittendrin nichts doppelt umbaut. */
+bool migrate_v2()
+{
+    header_v2_t old;
+    esp_partition_read(s_part, 0, &old, sizeof(old));
+    auto *buf = static_cast<hist_rec_t *>(heap_caps_malloc(kOldSlotSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!buf) {
+        ESP_LOGE(TAG, "Umbau des Verlaufs nicht möglich (kein Speicher)");
+        return false;
+    }
+    nvs_handle_t h;
+    uint8_t done = 0;
+    if (nvs_open("tfbridge", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_get_u8(h, "hs_mig", &done);
+    } else {
+        h = 0;
+    }
+    ESP_LOGW(TAG, "Verlauf wird auf 16 Sensoren umgebaut (ab Slot %u) …", done);
+    for (int i = done; i < kOldSlots; i++) {
+        const size_t base = kHeaderSize + static_cast<size_t>(i) * kOldSlotSize;
+        if (old.nodes[i]) {
+            esp_partition_read(s_part, base, buf, kOldSlotSize);
+        }
+        esp_partition_erase_range(s_part, base, kOldSlotSize); // = neue Slots 2i und 2i+1
+        if (old.nodes[i]) {
+            for (int r = 0; r < 2; r++) {
+                hist_rec_t *recs = buf + kOldRegions[r].offset / sizeof(hist_rec_t);
+                uint32_t n = 0;
+                for (uint32_t k = 0; k < kOldRegions[r].recs; k++) {
+                    if (recs[k].hour != kEmpty) recs[n++] = recs[k];
+                }
+                qsort(recs, n, sizeof(hist_rec_t), cmp_rec);
+                const uint32_t keep = n < kRegions[r].recs ? n : kRegions[r].recs;
+                if (keep) {
+                    esp_partition_write(s_part, region_offset(2 * i, r), recs + (n - keep), keep * sizeof(hist_rec_t));
+                }
+                ESP_LOGI(TAG, "Slot %d -> %d, Bereich %d: %u von %u Werten übernommen", i, 2 * i, r,
+                         static_cast<unsigned>(keep), static_cast<unsigned>(n));
+            }
+        }
+        if (h) {
+            nvs_set_u8(h, "hs_mig", static_cast<uint8_t>(i + 1));
+            nvs_commit(h);
+        }
+    }
+    free(buf);
+    memset(&s_hdr, 0, sizeof(s_hdr));
+    s_hdr.magic = kMagic;
+    s_hdr.version = kVersion;
+    for (int i = 0; i < kOldSlots; i++) {
+        s_hdr.nodes[2 * i] = old.nodes[i];
+    }
+    write_header();
+    if (h) {
+        nvs_erase_key(h, "hs_mig");
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGW(TAG, "Umbau fertig");
+    return true;
+}
+
 } // namespace
 
 esp_err_t history_store_init()
@@ -186,6 +272,10 @@ esp_err_t history_store_init()
     }
 
     esp_partition_read(s_part, 0, &s_hdr, sizeof(s_hdr));
+    if (s_hdr.magic == kMagic && s_hdr.version == 2) {
+        migrate_v2();
+        esp_partition_read(s_part, 0, &s_hdr, sizeof(s_hdr));
+    }
     if (s_hdr.magic != kMagic || s_hdr.version != kVersion) {
         ESP_LOGW(TAG, "Verlaufsspeicher wird eingerichtet (Version %u)", static_cast<unsigned>(kVersion));
         memset(&s_hdr, 0, sizeof(s_hdr)); // Slots werden erst beim Belegen gelöscht

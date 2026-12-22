@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <esp_err.h>
 
-#define TF_MAX_NODES 8
+#define TF_MAX_NODES 16
 #define TF_NAME_LEN 24
 #define TF_HISTORY_LEN 288 // 24 h bei 5-Minuten-Abstand
 

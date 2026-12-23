@@ -10,6 +10,7 @@
 #include <openthread/ip6.h>
 #include <openthread/link.h>
 #include <openthread/thread.h>
+#include <openthread/thread_ftd.h>
 
 static const char *TAG = "thread_net";
 static const char *kNetworkName = "TimmerflotteESP"; // max. 16 Zeichen
@@ -93,4 +94,37 @@ void thread_net_get_info(thread_net_info_t *out)
     out->pan_id = otLinkGetPanId(ot);
     out->channel = otLinkGetChannel(ot);
     esp_openthread_lock_release();
+}
+
+bool thread_net_child_signal(const uint8_t ip6[16], int8_t *rssi, uint8_t *lqi)
+{
+    otInstance *ot = esp_openthread_get_instance();
+    if (!ot) {
+        return false;
+    }
+    bool found = false;
+    esp_openthread_lock_acquire(portMAX_DELAY);
+    const uint16_t max = otThreadGetMaxAllowedChildren(ot);
+    for (uint16_t i = 0; i < max && !found; i++) {
+        otChildInfo info;
+        if (otThreadGetChildInfoByIndex(ot, i, &info) != OT_ERROR_NONE) {
+            continue;
+        }
+        otChildIp6AddressIterator it = OT_CHILD_IP6_ADDRESS_ITERATOR_INIT;
+        otIp6Address a;
+        while (otThreadGetChildNextIp6Address(ot, i, &it, &a) == OT_ERROR_NONE) {
+            if (memcmp(a.mFields.m8, ip6, 16) == 0) {
+                *rssi = info.mAverageRssi;
+                *lqi = info.mLinkQualityIn;
+                found = info.mAverageRssi < 0; // 127 = noch kein Wert
+                break;
+            }
+        }
+    }
+    esp_openthread_lock_release();
+    if (!found) {
+        *rssi = 0;
+        *lqi = 0;
+    }
+    return found;
 }

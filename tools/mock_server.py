@@ -73,7 +73,7 @@ alerts = {"enabled": False, "host": "", "port": 465, "user": "", "pass_set": Fal
           "wc_status": "", "nomail": [], "noact": ["1003"],
           "status": "Noch keine Mail versendet.", "hook_status": "",
           "active": [{"name": "Waschmaschine", "rule": "leak", "what": "WASSER ERKANNT", "since": 1797231900,
-                      "mail": False, "act": True}]}
+                      "mail": "pending", "act": "sent"}]}
 
 
 def value(s, kind, t):
@@ -106,7 +106,7 @@ def state():
 
 def sensor_json(sid, s, now):
     t = s.get("type", "climate")
-    o = {"id": sid, "name": s["name"], "type": t, "battery": s["battery"], "age_s": random.randint(5, 200),
+    o = {"id": sid, "name": s["name"], "type": t, "battery": s["battery"], "rssi": {"1001": -61, "1002": -78, "1003": -88}.get(sid), "age_s": random.randint(5, 200),
          "status": "active" if s["online"] else "offline", "temp": None, "hum": None, "state": None}
     if t == "climate":
         o["temp"] = value(s, "t", now)
@@ -160,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"version": "1.1.0", "built": "Dec 12 2026 18:40:00", "idf": "v5.4.5",
                             "partition": "ota_0", "ota": True, "reset": "Unterspannung – Netzteil zu schwach",
                             "brownout": False, "brownouts": 0, "uptime_s": 5400, "wifi_tx_dbm": 15,
-                            "softstart": 0, "bootlog": [
+                            "softstart": 0, "wifi_rssi": -58, "ram_free": 81000, "ram_min": 52000, "psram_free": 900000, "nvs_used_pct": 47, "bootlog": [
                                 {"no": 41, "reason": "Unterspannung", "stage": "lief stabil", "up_s": 5400, "usb": True, "current": True},
                                 {"no": 40, "reason": "Unterspannung", "stage": "WLAN eingeschaltet", "up_s": 6, "usb": False, "current": False},
                                 {"no": 39, "reason": "Unterspannung", "stage": "Funk-Stack gestartet", "up_s": 4, "usb": False, "current": False},

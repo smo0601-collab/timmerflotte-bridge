@@ -380,6 +380,7 @@
       Release) auswählen und hochladen. WLAN, Sensoren und Einstellungen bleiben erhalten. Startet eine neue Version nicht
       richtig, kehrt die Bridge beim nächsten Neustart automatisch zur bisherigen Version zurück.</p>
     <p class="al-hint" id="fwBoot"></p>
+    <p class="al-hint" id="fwDiag"></p>
     <details id="bootLogBox" style="margin:6px 0 12px">
       <summary style="font-size:13px;color:var(--muted);cursor:pointer">Startprotokoll (letzte 12 Starts)</summary>
       <div class="d-listwrap" style="margin-top:8px"><table class="d-list"><thead><tr><th>Nr.</th><th>Neustartgrund</th>
@@ -459,6 +460,20 @@ function battery(b) {
   const icon = b > 60 ? "▮▮▮" : b > 25 ? "▮▮▯" : "▮▯▯";
   return icon + " " + Math.round(b) + " %";
 }
+
+/* Funkstärke am Thread-Empfänger der Bridge */
+function signal(r) {
+  if (r == null) return null;
+  return r >= -70 ? ["gut", "var(--ok)"] : r >= -82 ? ["mittel", "var(--warn)"] : ["schwach", "var(--bad)"];
+}
+/* Taupunkt (Magnus-Formel) und relative Feuchte an einer kälteren Oberfläche */
+const satP = t => 6.112 * Math.exp(17.62 * t / (243.12 + t));
+function dewPoint(t, h) {
+  if (t == null || h == null || h <= 0) return null;
+  const g = Math.log(h / 100) + 17.62 * t / (243.12 + t);
+  return 243.12 * g / (17.62 - g);
+}
+const humAt = (t, h, tCold) => Math.min(100, h * satP(t) / satP(tCold));
 
 const statusText = { active: ["ok", "verbunden"], connecting: ["warn", "verbinde …"], offline: ["bad", "nicht erreichbar"] };
 
@@ -561,7 +576,9 @@ function renderSensors(sensors) {
     const [cls, txt] = statusText[s.status] || statusText.offline;
     $(".sensor-name", card).textContent = s.name;
     $(".status .dot", card).className = "dot " + cls;
-    $(".st", card).textContent = txt;
+    const sig = s.status === "active" ? signal(s.rssi) : null;
+    $(".st", card).textContent = txt + (sig ? " · Funk " + sig[0] : "");
+    $(".status", card).title = sig ? `Funkstärke ${s.rssi} dBm` : "";
     card.classList.toggle("offline", s.status !== "active");
     $(".bat", card).textContent = "Batterie " + battery(s.battery);
     $(".age", card).textContent = ago(s.age_s);
@@ -762,7 +779,7 @@ function renderDetailHead() {
   if (!s) return;
   $("#dName").textContent = s.name;
   const [, st] = statusText[s.status] || statusText.offline;
-  $("#dSub").textContent = `${TYPE_LABEL[s.type] || ""} · ${st} · Batterie ${battery(s.battery)} · letzte Meldung ${ago(s.age_s)} · ID ${s.id}`;
+  $("#dSub").textContent = `${TYPE_LABEL[s.type] || ""} · ${st} · Batterie ${battery(s.battery)} · letzte Meldung ${ago(s.age_s)}${s.rssi != null ? ` · Funk ${signal(s.rssi)[0]} (${s.rssi} dBm)` : ""} · ID ${s.id}`;
 }
 
 async function loadDetail() {
@@ -807,6 +824,17 @@ function statsOf(vals, start, step) {
   return { min, max, avg: n ? sum / n : null, tmin, tmax, n };
 }
 
+function climateHint(s) {
+  const dp = dewPoint(s.temp, s.hum);
+  if (dp == null) return "";
+  // Außenwände/Ecken sind im Winter oft rund 4 °C kälter als die Raumluft; ab ca. 80 % an der Oberfläche droht Schimmel
+  const wall = humAt(s.temp, s.hum, s.temp - 4);
+  const txt = wall >= 80 ? ["Schimmelgefahr an kalten Wänden – jetzt lüften", "var(--bad)"]
+    : wall >= 70 ? ["Feuchte an kalten Wänden erhöht", "var(--warn)"] : ["Wände unkritisch", "var(--ok)"];
+  return `<p class="sub" style="margin:0 0 10px">Taupunkt ${fmt(dp)} °C · an einer 4 °C kälteren Wand etwa ${fmt(wall, 0)} % ·
+    <b style="color:${txt[1]}">${txt[0]}</b></p>`;
+}
+
 function renderClimateDetail(s) {
   const d = detail.data || { t: [], h: [] };
   const step = d.interval_s || 300;
@@ -821,7 +849,7 @@ function renderClimateDetail(s) {
       <div class="big" style="color:var(--warm)">${s.temp == null ? "–" : fmt(s.temp)}<small>°C</small></div>
       <div class="big" style="color:var(--cool)">${s.hum == null ? "–" : fmt(s.hum, 0)}<small>% Luftfeuchte</small></div>
       ${cmf ? `<span class="comfort" style="--c:${cmf[1]}">${cmf[0]}</span>` : ""}
-    </div>${tabsHtml()}`;
+    </div>${climateHint(s)}${tabsHtml()}`;
   if (d.error || T.n + H.n < 2) {
     html += `<p class="sub">${esc(d.error || "Für diesen Zeitraum liegen noch keine Messwerte vor.")}</p>`;
   } else {
@@ -1195,12 +1223,13 @@ function renderActive(c) {
   if (!list.length) {
     box.innerHTML = '<div class="none">Keine aktiven Alarme.</div>';
   }
+  const how = v => v === "sent" ? "✓ zugestellt" : v === "pending" ? "⏳ wird wiederholt" : "–";
   for (const a of list) {
     const d = document.createElement("div");
     d.className = "alarm";
     const since = a.since > 1600000000 ? new Date(a.since * 1000).toLocaleString("de-DE",
       { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
-    d.textContent = `⚠ ${a.name}: ${a.what}${since ? " · seit " + since : ""} · E-Mail ${a.mail ? "✓" : "–"} · Aktion ${a.act ? "✓" : "–"}`;
+    d.textContent = `⚠ ${a.name}: ${a.what}${since ? " · seit " + since : ""} · E-Mail ${how(a.mail)} · Aktion ${how(a.act)}`;
     box.appendChild(d);
   }
   const chips = [];
@@ -1342,6 +1371,12 @@ async function loadVersion() {
       const tx = v.wifi_tx_dbm != null ? ` · WLAN-Sendeleistung ${String(v.wifi_tx_dbm).replace(".", ",")} dBm` : "";
       const ss = v.softstart ? ` · Sanftstart aktiv (Stufe ${v.softstart})` : "";
       $("#fwBoot").textContent = `Letzter Neustart: ${v.reset}${up}${bo}${tx}${ss}`;
+    }
+    if (v.ram_free != null) {
+      const kb = b => Math.round(b / 1024) + " KB";
+      $("#fwDiag").textContent = `Diagnose: ${v.wifi_rssi != null ? "WLAN-Empfang " + v.wifi_rssi + " dBm · " : ""}` +
+        `Arbeitsspeicher frei ${kb(v.ram_free)} (kleinster Wert ${kb(v.ram_min)}), Zusatzspeicher ${kb(v.psram_free)}` +
+        (v.nvs_used_pct != null ? ` · Einstellungsspeicher ${Math.round(v.nvs_used_pct)} % belegt` : "");
     }
     $("#powerChip").hidden = !v.brownout;
     if (Array.isArray(v.bootlog)) {

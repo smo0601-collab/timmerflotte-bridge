@@ -20,3 +20,6 @@ esp_err_t thread_net_ensure_started();
 bool thread_net_get_active_tlvs(uint8_t *buf, size_t *len);
 
 void thread_net_get_info(thread_net_info_t *out);
+
+/** Funkstärke eines direkt verbundenen Sensors anhand seiner IPv6-Adresse. false = nicht direkt verbunden. */
+bool thread_net_child_signal(const uint8_t ip6[16], int8_t *rssi, uint8_t *lqi);

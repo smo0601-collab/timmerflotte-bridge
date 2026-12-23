@@ -86,6 +86,9 @@ struct node_t {
     sub_state_t sub;
     void *sub_cmd;
     int64_t sub_since_us;
+    int64_t lost_us;     // seit wann ohne Verbindung (0 = seit dem Start), nur wenn sub != SUB_ACTIVE
+    int8_t rssi;         // dBm am Thread-Empfänger der Bridge, 0 = unbekannt
+    uint8_t lqi;         // 0..3
 
     int16_t hist_t[TF_HISTORY_LEN];
     uint16_t hist_h[TF_HISTORY_LEN];
@@ -150,6 +153,23 @@ void history_writer_task(void *)
 
 void lock() { xSemaphoreTake(s_mtx, portMAX_DELAY); }
 void unlock() { xSemaphoreGive(s_mtx); }
+
+void set_lost_locked(node_t *n)
+{
+    if (n->sub == SUB_ACTIVE) n->lost_us = esp_timer_get_time();
+}
+
+/* Kopiert einen Namen, ohne ein Umlaut-Zeichen in der Mitte abzuschneiden. */
+void copy_name(char *dst, const char *src)
+{
+    size_t l = strlen(src);
+    if (l > TF_NAME_LEN - 1) {
+        l = TF_NAME_LEN - 1;
+        while (l > 0 && (static_cast<unsigned char>(src[l]) & 0xC0) == 0x80) l--;
+    }
+    memset(dst, 0, TF_NAME_LEN);
+    memcpy(dst, src, l);
+}
 
 int64_t stale_after_us()
 {
@@ -329,6 +349,7 @@ void on_subscription_done(uint64_t node_id, uint32_t subscription_id)
     lock();
     node_t *n = find_node_locked(node_id);
     if (n) {
+        set_lost_locked(n);
         n->sub = SUB_IDLE;
         n->sub_cmd = nullptr;
         n->sub_since_us = esp_timer_get_time();
@@ -377,6 +398,7 @@ void start_subscription(uint64_t node_id)
     lock();
     node_t *n = find_node_locked(node_id);
     if (n) {
+        set_lost_locked(n);
         n->sub = SUB_CONNECTING;
         n->sub_cmd = cmd;
         n->sub_since_us = esp_timer_get_time();
@@ -390,6 +412,39 @@ void start_subscription(uint64_t node_id)
         if (n) {
             n->sub = SUB_IDLE;
             n->sub_cmd = nullptr;
+        }
+        unlock();
+    }
+}
+
+/* Läuft im CHIP-Task: Funkstärke der direkt verbundenen Sensoren aus der Thread-Tabelle übernehmen. */
+void update_signal()
+{
+    auto *ctrl = matter_controller_client::get_instance().get_commissioner();
+    if (!ctrl) {
+        return;
+    }
+    uint64_t ids[TF_MAX_NODES];
+    int n = 0;
+    lock();
+    for (auto &s : s_nodes) {
+        if (s.used && s.sub == SUB_ACTIVE) ids[n++] = s.node_id;
+    }
+    unlock();
+    for (int i = 0; i < n; i++) {
+        int8_t rssi = 0;
+        uint8_t lqi = 0;
+        chip::Transport::PeerAddress addr;
+        if (ctrl->GetPeerAddress(ids[i], addr) == CHIP_NO_ERROR) {
+            uint8_t ip[16];
+            uint8_t *w = ip;
+            addr.GetIPAddress().WriteAddress(w);
+            thread_net_child_signal(ip, &rssi, &lqi);
+        }
+        lock();
+        if (node_t *s = find_node_locked(ids[i])) {
+            s->rssi = rssi;
+            s->lqi = lqi;
         }
         unlock();
     }
@@ -438,6 +493,8 @@ void watchdog_work(intptr_t)
     }
     unlock();
 
+    update_signal();
+
     for (int i = 0; i < count; i++) {
         if (restart[i]) {
             ESP_LOGW(TAG, "Sensor 0x%" PRIX64 " meldet sich nicht, Subscription wird neu aufgebaut", to_start[i]);
@@ -454,7 +511,7 @@ void watchdog_timer_cb(void *)
 
 /*
  * Tür-/Wassersensoren: jede Zustandsänderung als Ereignis im Flash (Bereich der
- * 5-Minuten-Werte, den diese Sensoren sonst nicht nutzen; ~4000 Ereignisse).
+ * 5-Minuten-Werte, den diese Sensoren sonst nicht nutzen; ~3000 Ereignisse).
  * hour = Unix-Zeit in Sekunden, temp = Zustand (0/1), hum = Batterie in 0,01 %.
  */
 void log_event_locked(node_t *n, bool state)
@@ -587,7 +644,8 @@ void on_commissioning_success(chip::ScopedNodeId peer)
         }
     }
     if (n) {
-        strncpy(n->name, s_pair.name, TF_NAME_LEN - 1);
+        copy_name(n->name, s_pair.name);
+        n->lost_us = esp_timer_get_time();
         n->type = s_pair.type;
         n->sub = SUB_IDLE;
         n->sub_since_us = 0; // sofort abonnieren
@@ -755,7 +813,7 @@ esp_err_t sensors_pair(const char *setup_code, const char *name, uint8_t type, c
     s_pair.type = type <= TF_TYPE_LEAK ? type : static_cast<uint8_t>(TF_TYPE_CLIMATE);
     strncpy(s_pair.code, code, sizeof(s_pair.code) - 1);
     if (name && name[0]) {
-        strncpy(s_pair.name, name, TF_NAME_LEN - 1);
+        copy_name(s_pair.name, name);
     } else {
         snprintf(s_pair.name, TF_NAME_LEN, "Sensor %d", used + 1);
     }
@@ -802,8 +860,7 @@ esp_err_t sensors_rename(uint64_t node_id, const char *name)
     lock();
     node_t *n = find_node_locked(node_id);
     if (n) {
-        memset(n->name, 0, TF_NAME_LEN);
-        strncpy(n->name, name, TF_NAME_LEN - 1);
+        copy_name(n->name, name);
         save_nodes_locked();
     }
     unlock();
@@ -870,6 +927,7 @@ char *sensors_state_json()
         add_nullable_number(o, "battery", n.batt_valid, n.batt / 2.0);
         add_nullable_number(o, "age_s", n.last_update_us != 0,
                             static_cast<double>((now - n.last_update_us) / kSecond));
+        add_nullable_number(o, "rssi", n.rssi != 0 && n.sub == SUB_ACTIVE, n.rssi);
         const char *status = "offline";
         if (n.sub == SUB_ACTIVE && now - n.last_update_us < stale_after_us()) {
             status = "active";
@@ -1117,6 +1175,7 @@ int sensors_snapshot(tf_snapshot_t *out, int max)
         o.hum = n.hum / 100.0f;
         o.battery = n.batt / 2.0f;
         o.age_s = n.last_update_us ? (now - n.last_update_us) / kSecond : -1;
+        o.offline_s = n.sub == SUB_ACTIVE ? 0 : (now - n.lost_us) / kSecond;
         o.type = n.type;
         o.bool_valid = n.bool_valid;
         o.bool_state = n.bool_state;

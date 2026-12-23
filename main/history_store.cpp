@@ -6,6 +6,9 @@
  *                       24 KB 5-Minuten-Werte (3072 Datensätze ≈ 10 Tage;
  *                                              bei Tür-/Wassersensoren: Ereignisse)
  *
+ *   0x101000          Reserve (40 KB) – Zwischenablage beim Umbau alter Versionen
+ *   letzter Sektor    Kopie des Headers (überlebt Stromausfall beim Schreiben des Headers)
+ *
  * Version 2 (8 Sensoren à 128 KB) wird beim ersten Start automatisch umgebaut:
  * aus Slot n wird Slot 2n, die jeweils neuesten Datensätze bleiben erhalten.
  *
@@ -15,6 +18,7 @@
 #include "history_store.h"
 #include "sensor_manager.h"
 
+#include <initializer_list>
 #include <stdlib.h>
 #include <string.h>
 
@@ -71,18 +75,49 @@ uint32_t s_next[kSlots][2];
 uint32_t s_last[kSlots][2];
 hist_rec_t *s_buf; // ein Sektor Lesepuffer
 
+uint32_t header_crc()
+{
+    uint32_t h = 2166136261u; // FNV-1a
+    const auto *p = reinterpret_cast<const uint8_t *>(&s_hdr);
+    for (size_t i = 0; i < sizeof(s_hdr); i++) h = (h ^ p[i]) * 16777619u;
+    return h == kEmpty ? 0 : h;
+}
+
 size_t region_offset(int slot, int region)
 {
     return kHeaderSize + static_cast<size_t>(slot) * kSlotSize + kRegions[region].offset;
 }
 
+constexpr size_t kScratch = kHeaderSize + kSlots * kSlotSize;
+size_t mirror_offset() { return s_part->size - kSector; }
+
+/* Erst die Kopie, dann das Original: eine der beiden ist immer vollständig. */
 esp_err_t write_header()
 {
-    esp_err_t err = esp_partition_erase_range(s_part, 0, kSector);
-    if (err == ESP_OK) {
-        err = esp_partition_write(s_part, 0, &s_hdr, sizeof(s_hdr));
+    esp_err_t err = ESP_OK;
+    for (size_t off : {mirror_offset(), static_cast<size_t>(0)}) {
+        err = esp_partition_erase_range(s_part, off, kSector);
+        if (err == ESP_OK) err = esp_partition_write(s_part, off, &s_hdr, sizeof(s_hdr));
+        // Die Magic steht am Anfang, geschrieben wird aufwärts – Prüfsumme deckt halbe Header auf
+        const uint32_t crc = header_crc();
+        if (err == ESP_OK) err = esp_partition_write(s_part, off + sizeof(s_hdr), &crc, sizeof(crc));
+        if (err != ESP_OK) return err;
     }
     return err;
+}
+
+/* 0 = ungültig, 1 = gültig ohne Prüfsumme (v1.8.0), 2 = gültig mit Prüfsumme */
+int read_header(size_t off, header_t *out)
+{
+    uint32_t crc = 0;
+    esp_partition_read(s_part, off, out, sizeof(*out));
+    esp_partition_read(s_part, off + sizeof(*out), &crc, sizeof(crc));
+    if (out->magic != kMagic || out->version != kVersion) return 0;
+    const header_t keep = s_hdr;
+    s_hdr = *out;
+    const uint32_t want = header_crc();
+    s_hdr = keep;
+    return crc == want ? 2 : crc == kEmpty ? 1 : 0;
 }
 
 int find_slot(uint64_t node_id)
@@ -190,67 +225,122 @@ int cmp_rec(const void *a, const void *b)
     return x < y ? -1 : x > y ? 1 : 0;
 }
 
-/* Version 2 -> 3: jeden alten 128-KB-Slot einlesen, löschen und als neuen Slot 2n schreiben.
- * Fortschritt steht im NVS ("hs_mig"), damit ein Stromausfall mittendrin nichts doppelt umbaut. */
-bool migrate_v2()
+/* Liest einen alten Bereich, sortiert ihn und liefert die neuesten Werte (max. keep_max). */
+uint32_t load_sorted(size_t off, uint32_t recs, uint32_t keep_max, hist_rec_t *buf, hist_rec_t **first)
 {
-    header_v2_t old;
-    esp_partition_read(s_part, 0, &old, sizeof(old));
-    auto *buf = static_cast<hist_rec_t *>(heap_caps_malloc(kOldSlotSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    esp_partition_read(s_part, off, buf, recs * sizeof(hist_rec_t));
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < recs; k++) {
+        if (buf[k].hour != kEmpty) buf[n++] = buf[k];
+    }
+    qsort(buf, n, sizeof(hist_rec_t), cmp_rec);
+    const uint32_t keep = n < keep_max ? n : keep_max;
+    *first = buf + (n - keep);
+    return keep;
+}
+
+/*
+ * Version 2 -> 3, jederzeit unterbrechbar. Schritte je altem Slot i (NVS "hs_mig" = 2*i + Phase):
+ *   Phase 0: neueste Stundenwerte in die Reserve kopieren (alter Slot bleibt unberührt)
+ *   Phase 1: vordere Hälfte des alten Slots (nur alte Stundenwerte) löschen und neu schreiben:
+ *            Stundenwerte aus der Reserve, 5-Minuten-Werte aus dem unberührten hinteren Teil
+ * Die Zuordnung der Sensoren liegt so lange zusätzlich im NVS ("hs_old").
+ */
+bool migrate_v2(nvs_handle_t h, const header_v2_t &old)
+{
+    static_assert(kOldRegions[1].offset >= kSlotSize, "hinterer Teil muss beim Schreiben unberührt bleiben");
+    auto *buf = static_cast<hist_rec_t *>(heap_caps_malloc(kOldRegions[0].recs * sizeof(hist_rec_t),
+                                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!buf) {
         ESP_LOGE(TAG, "Umbau des Verlaufs nicht möglich (kein Speicher)");
         return false;
     }
-    nvs_handle_t h;
-    uint8_t done = 0;
-    if (nvs_open("tfbridge", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_get_u8(h, "hs_mig", &done);
-    } else {
-        h = 0;
-    }
-    ESP_LOGW(TAG, "Verlauf wird auf 16 Sensoren umgebaut (ab Slot %u) …", done);
-    for (int i = done; i < kOldSlots; i++) {
+    uint8_t step = 0;
+    nvs_get_u8(h, "hs_mig", &step);
+    ESP_LOGW(TAG, "Verlauf wird auf 16 Sensoren umgebaut (Schritt %u) …", step);
+    bool ok = true;
+    for (; ok && step < 2 * kOldSlots; step++) {
+        const int i = step / 2;
         const size_t base = kHeaderSize + static_cast<size_t>(i) * kOldSlotSize;
         if (old.nodes[i]) {
-            esp_partition_read(s_part, base, buf, kOldSlotSize);
-        }
-        esp_partition_erase_range(s_part, base, kOldSlotSize); // = neue Slots 2i und 2i+1
-        if (old.nodes[i]) {
-            for (int r = 0; r < 2; r++) {
-                hist_rec_t *recs = buf + kOldRegions[r].offset / sizeof(hist_rec_t);
-                uint32_t n = 0;
-                for (uint32_t k = 0; k < kOldRegions[r].recs; k++) {
-                    if (recs[k].hour != kEmpty) recs[n++] = recs[k];
+            hist_rec_t *first = nullptr;
+            if (step % 2 == 0) {
+                const uint32_t n = load_sorted(base, kOldRegions[0].recs, kRegions[0].recs, buf, &first);
+                ok = esp_partition_erase_range(s_part, kScratch, kRegions[0].recs * sizeof(hist_rec_t)) == ESP_OK;
+                if (ok && n) ok = esp_partition_write(s_part, kScratch, first, n * sizeof(hist_rec_t)) == ESP_OK;
+            } else {
+                ok = esp_partition_erase_range(s_part, base, kSlotSize) == ESP_OK;
+                uint32_t n = load_sorted(kScratch, kRegions[0].recs, kRegions[0].recs, buf, &first);
+                if (ok && n) ok = esp_partition_write(s_part, base, first, n * sizeof(hist_rec_t)) == ESP_OK;
+                n = load_sorted(base + kOldRegions[1].offset, kOldRegions[1].recs, kRegions[1].recs, buf, &first);
+                if (ok && n) {
+                    ok = esp_partition_write(s_part, base + kRegions[1].offset, first, n * sizeof(hist_rec_t)) == ESP_OK;
                 }
-                qsort(recs, n, sizeof(hist_rec_t), cmp_rec);
-                const uint32_t keep = n < kRegions[r].recs ? n : kRegions[r].recs;
-                if (keep) {
-                    esp_partition_write(s_part, region_offset(2 * i, r), recs + (n - keep), keep * sizeof(hist_rec_t));
-                }
-                ESP_LOGI(TAG, "Slot %d -> %d, Bereich %d: %u von %u Werten übernommen", i, 2 * i, r,
-                         static_cast<unsigned>(keep), static_cast<unsigned>(n));
             }
         }
-        if (h) {
-            nvs_set_u8(h, "hs_mig", static_cast<uint8_t>(i + 1));
-            nvs_commit(h);
-        }
+        if (ok) ok = nvs_set_u8(h, "hs_mig", static_cast<uint8_t>(step + 1)) == ESP_OK && nvs_commit(h) == ESP_OK;
     }
     free(buf);
+    if (!ok) {
+        ESP_LOGE(TAG, "Umbau unterbrochen – wird beim nächsten Start fortgesetzt");
+        return false;
+    }
     memset(&s_hdr, 0, sizeof(s_hdr));
     s_hdr.magic = kMagic;
     s_hdr.version = kVersion;
     for (int i = 0; i < kOldSlots; i++) {
         s_hdr.nodes[2 * i] = old.nodes[i];
     }
-    write_header();
-    if (h) {
-        nvs_erase_key(h, "hs_mig");
-        nvs_commit(h);
-        nvs_close(h);
-    }
+    if (write_header() != ESP_OK) return false;
+    nvs_erase_key(h, "hs_old"); // zuerst: ohne "hs_old" gilt der Umbau als fertig
+    nvs_commit(h);
+    nvs_erase_key(h, "hs_mig");
+    nvs_commit(h);
     ESP_LOGW(TAG, "Umbau fertig");
     return true;
+}
+
+/* Lädt den Header; baut bei Bedarf um. false = Speicher in diesem Lauf nicht benutzen. */
+bool load_header()
+{
+    nvs_handle_t h;
+    if (nvs_open("tfbridge", NVS_READWRITE, &h) != ESP_OK) {
+        return false;
+    }
+    header_v2_t old;
+    size_t len = sizeof(old);
+    bool migrate = nvs_get_blob(h, "hs_old", &old, &len) == ESP_OK && len == sizeof(old); // unterbrochener Umbau
+    bool ok = true;
+    if (!migrate) {
+        header_t a, b;
+        const int qa = read_header(0, &a), qb = read_header(mirror_offset(), &b);
+        if (qa || qb) {
+            s_hdr = qa >= qb ? a : b;
+            if (qa != 2 || qb != 2 || memcmp(&a, &b, sizeof(a)) != 0) write_header(); // reparieren
+        } else {
+            esp_partition_read(s_part, 0, &old, sizeof(old));
+            if (old.magic == kMagic && old.version == 2) {
+                uint8_t legacy = 0;
+                if (nvs_get_u8(h, "hs_mig", &legacy) == ESP_OK && legacy) {
+                    // Umbau der v1.8.0 wurde mittendrin unterbrochen: fertige Slots haben schon das neue Format
+                    nvs_set_u8(h, "hs_mig", static_cast<uint8_t>(legacy * 2));
+                } else {
+                    nvs_set_u8(h, "hs_mig", 0);
+                }
+                migrate = nvs_set_blob(h, "hs_old", &old, sizeof(old)) == ESP_OK && nvs_commit(h) == ESP_OK;
+                ok = migrate;
+            } else {
+                ESP_LOGW(TAG, "Verlaufsspeicher wird eingerichtet (Version %u)", static_cast<unsigned>(kVersion));
+                memset(&s_hdr, 0, sizeof(s_hdr)); // Slots werden erst beim Belegen gelöscht
+                s_hdr.magic = kMagic;
+                s_hdr.version = kVersion;
+                write_header();
+            }
+        }
+    }
+    if (migrate) ok = migrate_v2(h, old);
+    nvs_close(h);
+    return ok;
 }
 
 } // namespace
@@ -265,23 +355,15 @@ esp_err_t history_store_init()
         s_part = nullptr;
         return ESP_ERR_NOT_FOUND;
     }
-    if (s_part->size < kHeaderSize + kSlots * kSlotSize) {
+    if (s_part->size < kScratch + kRegions[0].recs * sizeof(hist_rec_t) + kSector) {
         ESP_LOGE(TAG, "Partition 'history' zu klein");
         s_part = nullptr;
         return ESP_ERR_INVALID_SIZE;
     }
 
-    esp_partition_read(s_part, 0, &s_hdr, sizeof(s_hdr));
-    if (s_hdr.magic == kMagic && s_hdr.version == 2) {
-        migrate_v2();
-        esp_partition_read(s_part, 0, &s_hdr, sizeof(s_hdr));
-    }
-    if (s_hdr.magic != kMagic || s_hdr.version != kVersion) {
-        ESP_LOGW(TAG, "Verlaufsspeicher wird eingerichtet (Version %u)", static_cast<unsigned>(kVersion));
-        memset(&s_hdr, 0, sizeof(s_hdr)); // Slots werden erst beim Belegen gelöscht
-        s_hdr.magic = kMagic;
-        s_hdr.version = kVersion;
-        write_header();
+    if (!load_header()) {
+        s_part = nullptr; // nichts überschreiben, beim nächsten Start erneut versuchen
+        return ESP_FAIL;
     }
     for (int i = 0; i < kSlots; i++) {
         for (int r = 0; r < 2; r++) {

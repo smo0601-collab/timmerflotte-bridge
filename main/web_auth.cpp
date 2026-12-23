@@ -9,6 +9,7 @@
 #include "web_auth.h"
 
 #include <string.h>
+#include <strings.h>
 
 #include <esp_console.h>
 #include <esp_log.h>
@@ -126,8 +127,30 @@ static bool credentials_ok(const char *user, const char *password)
     return ok;
 }
 
+/* Ändernde Aufrufe nur von der eigenen Oberfläche: Fremde Webseiten könnten sonst über den bereits
+ * angemeldeten Browser z. B. Sensoren löschen. Programme ohne "Origin" (curl & Co.) sind nicht betroffen. */
+static bool same_origin(httpd_req_t *req)
+{
+    if (req->method != HTTP_POST || httpd_req_get_hdr_value_len(req, "Origin") == 0) {
+        return true;
+    }
+    char origin[128], host[96];
+    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK ||
+        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) {
+        return false;
+    }
+    const char *p = strstr(origin, "://");
+    return p && strcasecmp(p + 3, host) == 0;
+}
+
 bool web_auth_check(httpd_req_t *req)
 {
+    if (!same_origin(req)) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
+        httpd_resp_sendstr(req, "Aufruf von einer fremden Webseite abgelehnt");
+        return false;
+    }
     if (!s_set) {
         return true;
     }

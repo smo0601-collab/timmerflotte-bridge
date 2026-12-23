@@ -14,6 +14,7 @@
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_netif_sntp.h>
+#include <mdns.h>
 #include <time.h>
 #include <esp_ota_ops.h>
 #include <esp_wifi.h>
@@ -239,6 +240,30 @@ static void count_brownouts()
     // Netzteil nach dem Einstecken zur Ruhe kommen lassen, bevor WLAN/BLE/Thread starten
     const int delay_ms = 400 + 1500 * (s_bo_streak < 4 ? s_bo_streak : 4);
     vTaskDelay(pdMS_TO_TICKS(delay_ms));
+}
+
+/* Macht die Weboberfläche unter http://timmerflotte.local erreichbar (zusätzlich zum Matter-Hostnamen). */
+void app_publish_name()
+{
+    static const char *kName = "timmerflotte";
+    static uint32_t s_ip = 0;
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t ip = {};
+    if (!netif || esp_netif_get_ip_info(netif, &ip) != ESP_OK || !ip.ip.addr) {
+        return;
+    }
+    const bool known = mdns_hostname_exists(kName);
+    if (known && s_ip == ip.ip.addr) {
+        return;
+    }
+    mdns_ip_addr_t a = {};
+    a.addr.type = ESP_IPADDR_TYPE_V4;
+    a.addr.u_addr.ip4 = ip.ip;
+    const esp_err_t err = known ? mdns_delegate_hostname_set_address(kName, &a) : mdns_delegate_hostname_add(kName, &a);
+    if (err == ESP_OK) {
+        s_ip = ip.ip.addr;
+        ESP_LOGI(TAG, "Weboberfläche auch unter http://%s.local/", kName);
+    }
 }
 
 int8_t app_wifi_tx_qdbm() { return s_tx_qdbm; }

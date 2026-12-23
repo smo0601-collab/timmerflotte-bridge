@@ -52,6 +52,7 @@ uint8_t app_brownout_streak();
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 
 static const char *TAG = "web";
@@ -555,6 +556,18 @@ static esp_err_t version_get(httpd_req_t *req)
     int8_t txp = 0;
     if (esp_wifi_get_max_tx_power(&txp) == ESP_OK) {
         cJSON_AddNumberToObject(o, "wifi_tx_dbm", txp / 4.0);
+    }
+    // Diagnose
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        cJSON_AddNumberToObject(o, "wifi_rssi", ap.rssi);
+    }
+    cJSON_AddNumberToObject(o, "ram_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(o, "ram_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(o, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    nvs_stats_t st;
+    if (nvs_get_stats(nullptr, &st) == ESP_OK && st.total_entries) {
+        cJSON_AddNumberToObject(o, "nvs_used_pct", 100.0 * st.used_entries / st.total_entries);
     }
     char *s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);

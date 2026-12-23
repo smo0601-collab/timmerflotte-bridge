@@ -11,6 +11,7 @@
  * Geprüft wird jede Minute und sofort, wenn ein Wasser-/Türsensor seinen Zustand ändert.
  */
 #include "alerts.h"
+#include "delivery_queue.h"
 #include "sensor_manager.h"
 
 #include <ctype.h>
@@ -38,6 +39,8 @@
 #include <nvs.h>
 
 static const char *TAG = "alerts";
+
+void app_publish_name(); // app_main.cpp
 
 namespace {
 
@@ -119,10 +122,6 @@ struct nstate_t {
     rstate_t r[R_COUNT];
 };
 
-struct mail_t {
-    char subject[128];
-    char body[700];
-};
 
 cfg_t *s_cfg; // im PSRAM
 SemaphoreHandle_t s_mtx;
@@ -132,6 +131,9 @@ char s_status[192] = "Noch keine Mail versendet.";
 char s_hook_status[192] = "";
 char s_wc_status[192] = "";
 int64_t s_hook_last_s = 0;
+delivery_queue_t s_queue;      // Aufträge im PSRAM, Zugriff nur mit s_mtx
+TaskHandle_t s_send_task;
+int s_n_act = 0;               // laufende Alarme mit Aktion
 
 void set_defaults(cfg_t &c)
 {
@@ -554,11 +556,16 @@ bool tls_write_all(esp_tls_t *tls, const char *data, size_t len)
 /* Liest eine (ggf. mehrzeilige) SMTP-Antwort und liefert den Statuscode. */
 int smtp_read(esp_tls_t *tls, char *last, size_t last_len)
 {
+    const int64_t deadline = esp_timer_get_time() + 30LL * 1000000; // nie endlos warten
     char buf[512];
     size_t used = 0;
     while (true) {
         int r = esp_tls_conn_read(tls, buf + used, sizeof(buf) - 1 - used);
         if (r == ESP_TLS_ERR_SSL_WANT_READ || r == ESP_TLS_ERR_SSL_WANT_WRITE) {
+            if (esp_timer_get_time() > deadline) {
+                return -1;
+            }
+            vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
         if (r <= 0) {
@@ -722,7 +729,7 @@ void bridge_url(char *out, size_t len)
     }
 }
 
-void send_and_log(const cfg_t &c, const mail_t &m)
+bool send_mail_now(const cfg_t &c, const mail_t &m, bool test)
 {
     char err[160] = {0};
     const bool ok = smtp_send(c, m, err, sizeof(err));
@@ -735,7 +742,8 @@ void send_and_log(const cfg_t &c, const mail_t &m)
     if (ok) {
         snprintf(s_status, sizeof(s_status), "%s – gesendet: %s", when, m.subject);
     } else {
-        snprintf(s_status, sizeof(s_status), "%s – FEHLER: %s", when, err);
+        snprintf(s_status, sizeof(s_status), "%s – FEHLER: %s%s", when, err,
+                 test ? "" : " – wird automatisch wiederholt");
     }
     xSemaphoreGive(s_mtx);
     if (ok) {
@@ -743,6 +751,46 @@ void send_and_log(const cfg_t &c, const mail_t &m)
     } else {
         ESP_LOGE(TAG, "Mail fehlgeschlagen: %s", err);
     }
+    return ok;
+}
+
+int64_t mono_s() { return esp_timer_get_time() / 1000000; }
+
+void wake_sender()
+{
+    if (s_send_task) xTaskNotifyGive(s_send_task);
+}
+
+void queue_mail(const mail_t &m, uint64_t id, uint8_t rule, bool test = false)
+{
+    char when[32];
+    time_t now = time(nullptr);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(when, sizeof(when), "%d.%m.%Y %H:%M", &tm);
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    job_t *j = s_queue.add(JOB_MAIL, id, rule, mono_s());
+    j->test = test;
+    j->mail = m;
+    if (!test && now > 1700000000) { // Zeitpunkt des Ereignisses – die Mail kann später ankommen
+        const size_t l = strlen(j->mail.body);
+        snprintf(j->mail.body + l, sizeof(j->mail.body) - l, "\nZeitpunkt: %s Uhr", when);
+    }
+    xSemaphoreGive(s_mtx);
+    wake_sender();
+}
+
+void queue_action(job_kind_t kind, uint64_t id, uint8_t rule, const char *name, const char *what, const char *value,
+                  bool test = false)
+{
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    job_t *j = s_queue.add(kind, id, rule, mono_s());
+    j->test = test;
+    strlcpy(j->name, name, sizeof(j->name));
+    strlcpy(j->what, what, sizeof(j->what));
+    strlcpy(j->value, value, sizeof(j->value));
+    xSemaphoreGive(s_mtx);
+    wake_sender();
 }
 
 nstate_t *state_for(uint64_t node_id)
@@ -939,8 +987,10 @@ int http_get(const char *url_in, char *err, size_t err_len)
 }
 
 /* Alle URLs (eine pro Zeile) aufrufen. */
-void run_hooks(const char *list, const char *name, const char *what, const char *label, const char *value = "")
+bool run_hooks(const char *list, const char *name, const char *what, const char *label, const char *value,
+               uint32_t &done_mask)
 {
+    uint32_t bit = 1;
     char line[512], url[512], err[160];
     int ok = 0, fail = 0;
     err[0] = 0;
@@ -954,12 +1004,18 @@ void run_hooks(const char *list, const char *name, const char *what, const char 
             while (*start == ' ' || *start == '\t') start++;
             char *end = start + strlen(start);
             while (end > start && (end[-1] == ' ' || end[-1] == '\t')) *--end = 0;
-            if (*start) {
+            if (*start && (done_mask & bit)) {
+                ok++; // schon beim vorigen Versuch erfolgreich
+                bit <<= 1;
+            } else if (*start) {
+                const uint32_t this_bit = bit;
+                bit <<= 1;
                 expand(start, name, what, value, url, sizeof(url));
                 char e[160] = "";
                 const int st = http_get(url, e, sizeof(e));
                 if (st >= 200 && st < 300) {
                     ok++;
+                    done_mask |= this_bit;
                 } else {
                     fail++;
                     strlcpy(err, e, sizeof(err));
@@ -984,6 +1040,30 @@ void run_hooks(const char *list, const char *name, const char *what, const char 
     xSemaphoreGive(s_mtx);
     if (ok + fail) {
         ESP_LOGI(TAG, "%s (%s/%s): %d OK, %d Fehler %s", label, name, what, ok, fail, err);
+    }
+    return fail == 0;
+}
+
+/* Merkt über Neustarts hinweg, ob das Alarmwort auf der Wordclock gerade leuchtet. */
+bool word_lit()
+{
+    uint8_t v = 0;
+    nvs_handle_t h;
+    if (nvs_open("tfbridge", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, "wc_lit", &v);
+        nvs_close(h);
+    }
+    return v != 0;
+}
+
+void set_word_lit(bool on)
+{
+    if (word_lit() == on) return;
+    nvs_handle_t h;
+    if (nvs_open("tfbridge", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "wc_lit", on ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
     }
 }
 
@@ -1060,43 +1140,51 @@ void wc_scroll(const cfg_t &c, const char *tpl, const char *name, const char *wh
 }
 
 /* Alarm auf der Wordclock: Wort einschalten (word) + Laufschrift des Sensors */
-void wc_alarm(const cfg_t &c, uint64_t id, int rule, const char *name, const char *what, const char *value, bool word,
+bool wc_alarm(const cfg_t &c, uint64_t id, int rule, const char *name, const char *what, const char *value, bool word,
               const char *label)
 {
-    if (!c.wc_on || !c.wc_host[0]) return;
+    if (!c.wc_on || !c.wc_host[0]) return true;
     bool ok = true;
     char err[160] = "";
     if (word && c.wc_word && c.wc_wordname[0]) {
         char wn[80], path[160];
         url_encode(c.wc_wordname, wn, sizeof(wn));
         snprintf(path, sizeof(path), "/api/extra?n=%s&on=1&color=%s", wn, c.wc_col_on);
+        set_word_lit(true); // vorsichtshalber schon vor dem Aufruf
         if (!wc_call(c, path, err, sizeof(err))) ok = false;
     }
     const wc_txt_t *t = wc_txt_for(c, id);
     wc_scroll(c, t && t->on[0] ? t->on : c.wc_rule_on[rule], name, what, value, c.wc_col_on, c.wc_passes, ok, err,
               sizeof(err));
     wc_status(label, name, ok, err);
+    return ok;
 }
 
 /* Entwarnung: laufende Alarm-Laufschrift abbrechen (samt Warteschlange), Entwarnung einmal zeigen,
    Wort aus (word_off), wenn kein Alarm mehr besteht */
-void wc_clear(const cfg_t &c, uint64_t id, int rule, const char *name, const char *what, const char *value,
+bool wc_clear(const cfg_t &c, uint64_t id, int rule, const char *name, const char *what, const char *value,
               bool word_off, const char *label)
 {
-    if (!c.wc_on || !c.wc_host[0]) return;
+    if (!c.wc_on || !c.wc_host[0]) return true;
     bool ok = true;
     char err[160] = "";
-    if (!wc_call(c, "/api/stop", err, sizeof(err))) ok = false;
+    const bool known = rule >= 0 && rule < R_COUNT; // sonst: nur Wort ausschalten (Aufräumen nach Neustart)
+    if (known && !wc_call(c, "/api/stop", err, sizeof(err))) ok = false;
     const wc_txt_t *t = wc_txt_for(c, id);
-    wc_scroll(c, t && t->off[0] ? t->off : c.wc_rule_off[rule], name, what, value, c.wc_col_off, 1, ok, err,
+    if (known) wc_scroll(c, t && t->off[0] ? t->off : c.wc_rule_off[rule], name, what, value, c.wc_col_off, 1, ok, err,
               sizeof(err));
     if (word_off && c.wc_word && c.wc_wordname[0]) {
         char wn[80], path[160];
         url_encode(c.wc_wordname, wn, sizeof(wn));
         snprintf(path, sizeof(path), "/api/extra?n=%s&on=0", wn);
-        if (!wc_call(c, path, err, sizeof(err))) ok = false;
+        if (wc_call(c, path, err, sizeof(err))) {
+            set_word_lit(false);
+        } else {
+            ok = false;
+        }
     }
     wc_status(label, name, ok, err);
+    return ok;
 }
 
 /* ------------------------------------------------------ Auswertung */
@@ -1132,6 +1220,7 @@ void add_evt(evts_t &l, uint64_t id, const char *name, int rule, const char *val
 
 /* Für die Anzeige „Aktive Alarme“ */
 struct active_t {
+    uint64_t id;
     char name[TF_NAME_LEN];
     uint8_t rule;
     bool mail, act;
@@ -1256,9 +1345,10 @@ void evaluate(const cfg_t &c)
                 hint = "Bitte neue Batterien einlegen.";
                 break;
             case R_OFFLINE:
-                cond = s.age_s >= 0 && s.age_s > static_cast<int64_t>(c.offline_h * 3600);
-                clear = s.age_s >= 0 && s.age_s < 600;
-                fmt_num(val, sizeof(val), s.age_s / 3600.0, 1);
+                // offline_s zählt auch, wenn der Sensor sich seit dem Start der Bridge nie gemeldet hat
+                cond = s.offline_s > static_cast<int64_t>(c.offline_h * 3600);
+                clear = s.offline_s == 0;
+                fmt_num(val, sizeof(val), s.offline_s / 3600.0, 1);
                 fmt_num(lim, sizeof(lim), c.offline_h, 1);
                 unit = " h";
                 hint = "Batterie und Abstand zur Bridge prüfen.";
@@ -1285,7 +1375,7 @@ void evaluate(const cfg_t &c)
                 snprintf(vu, sizeof(vu), "%s%s", val, unit);
             }
             const char *what = kRuleLong[r];
-            const char *val_label = r == R_OFFLINE ? "Letzte Meldung vor" : r == R_DOOR ? "Offen seit" : "Aktueller Wert";
+            const char *val_label = r == R_OFFLINE ? "Keine Verbindung seit" : r == R_DOOR ? "Offen seit" : "Aktueller Wert";
             mail_t m;
             bool send = false;
 
@@ -1346,7 +1436,7 @@ void evaluate(const cfg_t &c)
                 }
             }
             if (send) {
-                send_and_log(c, m);
+                queue_mail(m, s.node_id, static_cast<uint8_t>(r));
             }
         }
     }
@@ -1372,33 +1462,130 @@ void evaluate(const cfg_t &c)
                 a.act = st.act;
                 a.started = st.started;
                 a.mail = c.enabled && c.mail[r] && !in_list(c.nomail, c.nomail_n, ns.node_id);
+                a.id = ns.node_id;
             }
         }
     }
-    xSemaphoreGive(s_mtx);
-
-    // Entwarnungen: Text je Sensor; Wort aus und weitere Adressen erst, wenn kein Alarm mit Aktion mehr besteht
+    s_n_act = n_act;
+    // Überholtes streichen: Alarm ist vorbei -> offene „an“-Aufträge weg; neuer Alarm -> offene „aus“-Aufträge weg
     for (int i = 0; i < offs.n; i++) {
+        s_queue.cancel(JOB_WC_ON, offs.e[i].id, offs.e[i].rule);
+        s_queue.cancel(JOB_HOOK_ON, offs.e[i].id, offs.e[i].rule);
+    }
+    for (int i = 0; i < ons.n; i++) {
+        s_queue.cancel(JOB_WC_OFF, ons.e[i].id, ons.e[i].rule);
+        s_queue.cancel_kind(JOB_HOOK_OFF);
+    }
+    if (!c.enabled) s_queue.cancel_kind(JOB_MAIL);
+    if (!c.wc_on) {
+        s_queue.cancel_kind(JOB_WC_ON);
+        s_queue.cancel_kind(JOB_WC_OFF);
+    }
+    xSemaphoreGive(s_mtx);
+    const bool use_wc = c.wc_on && c.wc_host[0];
+
+    // Entwarnungen: Text je Sensor; das Wort geht aus, sobald kein Alarm mit Aktion mehr besteht
+    for (int i = 0; i < offs.n && use_wc; i++) {
         const evt_t &e = offs.e[i];
-        wc_clear(c, e.id, e.rule, e.name, e.what, e.value, n_act == 0 && i == offs.n - 1, "Entwarnung");
+        queue_action(JOB_WC_OFF, e.id, e.rule, e.name, e.what, e.value);
     }
-    if (offs.n && n_act == 0) {
+    if (offs.n && n_act == 0 && c.hook_off[0]) {
         const evt_t &e = offs.e[offs.n - 1];
-        run_hooks(c.hook_off, e.name, e.what, "Entwarnung", e.value);
+        queue_action(JOB_HOOK_OFF, e.id, e.rule, e.name, e.what, e.value);
     }
-    // Neue Alarme: Wort an (einmal), Text je Sensor, weitere Adressen
+    // Neue Alarme
     for (int i = 0; i < ons.n; i++) {
         const evt_t &e = ons.e[i];
-        wc_alarm(c, e.id, e.rule, e.name, e.what, e.value, i == 0, "Alarm");
-        run_hooks(c.hook_on, e.name, e.what, "Alarm", e.value);
+        if (use_wc) queue_action(JOB_WC_ON, e.id, e.rule, e.name, e.what, e.value);
+        if (c.hook_on[0]) queue_action(JOB_HOOK_ON, e.id, e.rule, e.name, e.what, e.value);
     }
     if (ons.n) {
         s_hook_last_s = now;
     } else if (n_act > 0 && c.hook_repeat_min > 0 && now - s_hook_last_s >= c.hook_repeat_min * 60) {
-        wc_alarm(c, first_act.id, first_act.rule, first_act.name, first_act.what, first_act.value, true,
-                 "Alarm (Wiederholung)");
-        run_hooks(c.hook_on, first_act.name, first_act.what, "Alarm (Wiederholung)", first_act.value);
+        const evt_t &e = first_act;
         s_hook_last_s = now;
+        xSemaphoreTake(s_mtx, portMAX_DELAY);
+        const bool open = s_queue.pending(e.id, e.rule, false);
+        xSemaphoreGive(s_mtx);
+        if (!open) {
+            if (use_wc) queue_action(JOB_WC_ON, e.id, e.rule, e.name, e.what, e.value);
+            if (c.hook_on[0]) queue_action(JOB_HOOK_ON, e.id, e.rule, e.name, e.what, e.value);
+        }
+    }
+
+    // Nach einem Neustart: leuchtet das Alarmwort noch, obwohl der Alarm inzwischen vorbei ist?
+    static bool s_word_checked = false;
+    if (!s_word_checked && now >= 600) {
+        bool unknown = false; // ein Wassermelder hat sich noch nicht gemeldet -> Wort lieber stehen lassen
+        for (int i = 0; i < count; i++) {
+            unknown |= snap[i].type == TF_TYPE_LEAK && !snap[i].bool_valid &&
+                       !in_list(c.noact, c.noact_n, snap[i].node_id);
+        }
+        if (n_act > 0) {
+            s_word_checked = true;
+        } else if (!unknown) {
+            s_word_checked = true;
+            if (use_wc && word_lit()) queue_action(JOB_WC_OFF, 0, 0xFF, "", "", "");
+        }
+    }
+}
+
+/* Führt einen Auftrag aus. */
+bool run_job(const cfg_t &c, job_t &j)
+{
+    switch (j.kind) {
+    case JOB_MAIL:
+        return send_mail_now(c, j.mail, j.test);
+    case JOB_WC_ON:
+        return wc_alarm(c, j.id, j.rule, j.name, j.what, j.value, true, j.test ? "Test Alarm" : "Alarm");
+    case JOB_WC_OFF: {
+        xSemaphoreTake(s_mtx, portMAX_DELAY);
+        const bool word_off = s_n_act == 0;
+        xSemaphoreGive(s_mtx);
+        return wc_clear(c, j.id, j.rule, j.name, j.what, j.value, word_off, j.test ? "Test Entwarnung" : "Entwarnung");
+    }
+    case JOB_HOOK_ON:
+        return run_hooks(c.hook_on, j.name, j.what, j.test ? "Test Alarm" : "Alarm", j.value, j.done_mask);
+    case JOB_HOOK_OFF:
+        return run_hooks(c.hook_off, j.name, j.what, j.test ? "Test Entwarnung" : "Entwarnung", j.value, j.done_mask);
+    }
+    return true;
+}
+
+cfg_t *alloc_cfg()
+{
+    cfg_t *p = static_cast<cfg_t *>(heap_caps_malloc(sizeof(cfg_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!p) p = static_cast<cfg_t *>(malloc(sizeof(cfg_t)));
+    configASSERT(p);
+    return p;
+}
+
+/* Eigener Task: langsame Server halten die Alarmprüfung nicht mehr auf. */
+void sender_task(void *)
+{
+    cfg_t &c = *alloc_cfg();
+    job_t *j = static_cast<job_t *>(heap_caps_malloc(sizeof(job_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!j) j = static_cast<job_t *>(malloc(sizeof(job_t)));
+    configASSERT(j);
+    while (true) {
+        xSemaphoreTake(s_mtx, portMAX_DELAY);
+        const int64_t now = mono_s();
+        job_t *d = s_queue.due(now);
+        const int64_t wait = s_queue.wait_s(now);
+        if (d) {
+            *j = *d;
+            c = *s_cfg;
+        }
+        xSemaphoreGive(s_mtx);
+        if (!d) {
+            ulTaskNotifyTake(pdTRUE, wait < 0 ? portMAX_DELAY : pdMS_TO_TICKS(1000 * (wait < 600 ? wait + 1 : 600)));
+            continue;
+        }
+        const bool ok = run_job(c, *j);
+        xSemaphoreTake(s_mtx, portMAX_DELAY);
+        const bool gave_up = s_queue.finish(j->seq, ok, j->done_mask, mono_s());
+        xSemaphoreGive(s_mtx);
+        if (gave_up) ESP_LOGE(TAG, "Zustellung nach 24 h aufgegeben (%s)", j->kind == JOB_MAIL ? j->mail.subject : j->name);
     }
 }
 
@@ -1442,10 +1629,7 @@ enum : uint32_t { N_TESTMAIL = 1, N_HOOK_ON = 2, N_HOOK_OFF = 4, N_KICK = 8 };
 void alerts_task(void *)
 {
     vTaskDelay(pdMS_TO_TICKS(30000)); // Sensoren nach dem Start erst einmal melden lassen
-    cfg_t *cp = static_cast<cfg_t *>(heap_caps_malloc(sizeof(cfg_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!cp) cp = static_cast<cfg_t *>(malloc(sizeof(cfg_t)));
-    configASSERT(cp);
-    cfg_t &c = *cp;
+    cfg_t &c = *alloc_cfg();
     while (true) {
         uint32_t bits = 0;
         xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(60000));
@@ -1461,7 +1645,7 @@ void alerts_task(void *)
                      "Hallo!\n\nDiese Testmail zeigt, dass die E-Mail-Benachrichtigungen funktionieren.\n\n"
                      "Weboberfläche: %s\n\n-- \nTIMMERFLOTTE-Bridge",
                      url);
-            send_and_log(c, m);
+            queue_mail(m, 0, 0xFF, true);
         }
         if (bits & (N_HOOK_ON | N_HOOK_OFF)) {
             char name[TF_NAME_LEN], what[24], value[24];
@@ -1471,20 +1655,21 @@ void alerts_task(void *)
             if (bits & N_HOOK_ON) {
                 if (!t_wc) {
                 } else if (c.wc_on) {
-                    wc_alarm(c, id, rule, name, what, value, true, "Test Alarm");
+                    queue_action(JOB_WC_ON, id, rule, name, what, value, true);
                 } else {
                     xSemaphoreTake(s_mtx, portMAX_DELAY);
                     strlcpy(s_wc_status, "Wordclock ist ausgeschaltet.", sizeof(s_wc_status));
                     xSemaphoreGive(s_mtx);
                 }
-                if (t_url) run_hooks(c.hook_on, name, what, "Test Alarm", value);
+                if (t_url) queue_action(JOB_HOOK_ON, id, rule, name, what, value, true);
             }
             if (bits & N_HOOK_OFF) {
-                if (t_wc && c.wc_on) wc_clear(c, id, rule, name, what, value, true, "Test Entwarnung");
-                if (t_url) run_hooks(c.hook_off, name, what, "Test Entwarnung", value);
+                if (t_wc && c.wc_on) queue_action(JOB_WC_OFF, id, rule, name, what, value, true);
+                if (t_url) queue_action(JOB_HOOK_OFF, id, rule, name, what, value, true);
             }
         }
         evaluate(c);
+        app_publish_name(); // http://timmerflotte.local aktuell halten
     }
 }
 
@@ -1499,7 +1684,15 @@ void alerts_init()
     }
     load_cfg();
     memset(s_state, 0, sizeof(s_state));
-    xTaskCreate(alerts_task, "tf_alerts", 12288, nullptr, 3, &s_task);
+    s_queue.cap = 32;
+    s_queue.jobs = static_cast<job_t *>(heap_caps_calloc(s_queue.cap, sizeof(job_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!s_queue.jobs) {
+        s_queue.cap = 6;
+        s_queue.jobs = static_cast<job_t *>(calloc(s_queue.cap, sizeof(job_t)));
+        configASSERT(s_queue.jobs);
+    }
+    xTaskCreate(alerts_task, "tf_alerts", 8192, nullptr, 3, &s_task);
+    xTaskCreate(sender_task, "tf_send", 10240, nullptr, 3, &s_send_task);
 }
 
 char *alerts_config_json()
@@ -1513,6 +1706,7 @@ char *alerts_config_json()
     cJSON_AddStringToObject(o, "status", s_status);
     cJSON_AddStringToObject(o, "hook_status", s_hook_status);
     cJSON_AddStringToObject(o, "wc_status", s_wc_status);
+    cJSON_AddNumberToObject(o, "queued", s_queue.count());
     cJSON *act = cJSON_AddArrayToObject(o, "active");
     for (int i = 0; i < s_active_n; i++) {
         const active_t &a = s_active[i];
@@ -1521,8 +1715,11 @@ char *alerts_config_json()
         cJSON_AddStringToObject(e, "rule", kRuleKey[a.rule]);
         cJSON_AddStringToObject(e, "what", kRuleLong[a.rule]);
         cJSON_AddNumberToObject(e, "since", static_cast<double>(a.started));
-        cJSON_AddBoolToObject(e, "mail", a.mail);
-        cJSON_AddBoolToObject(e, "act", a.act);
+        const auto how = [&](bool on, bool mail) {
+            return !on ? "off" : s_queue.pending(a.id, a.rule, mail) ? "pending" : "sent";
+        };
+        cJSON_AddStringToObject(e, "mail", how(a.mail, true));
+        cJSON_AddStringToObject(e, "act", how(a.act, false));
         cJSON_AddItemToArray(act, e);
     }
     xSemaphoreGive(s_mtx);

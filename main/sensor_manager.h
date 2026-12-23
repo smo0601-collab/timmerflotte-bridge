@@ -43,6 +43,7 @@ typedef struct {
     int64_t age_s;            // Sekunden seit letzter Meldung, -1 = nie
     uint8_t type;             // tf_type_t
     bool bool_valid, bool_state;
+    int64_t offline_s;        // Sekunden ohne Funkverbindung, 0 = verbunden
     int64_t bool_age_s;       // Sekunden seit letzter Zustandsänderung, -1 = unbekannt
 } tf_snapshot_t;
 

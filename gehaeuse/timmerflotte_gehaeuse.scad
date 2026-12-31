@@ -94,6 +94,7 @@ foot_back = 3.2;       // Rückwand
 foot_rail = 25;        // so hoch umfasst der Fuß das Gehäuse (endet unter den Antennen)
 foot_clr = 0.35;       // Spiel zum Gehäuse
 foot_lip = 1.6;        // vordere Haltekante, passt neben die Schraubenköpfe
+foot_rib = [9, 44, 4];        // Streben: Breite unten, Höhe, Dicke
 foot_plate = [100, 88, 4];   // Bodenplatte: Breite, Tiefe, Dicke
 foot_front = 48;       // Bodenplatte reicht so weit vor die Gehäuse-Unterkante
 foot_pad_d = 10.6;     // Mulden für Gummifüße (Klebepunkte 10 mm)
@@ -282,6 +283,13 @@ module foot_half() {             // linke Wange, im Gehäuse-Rahmen
     down = foot_gap + 20;
     // Wange
     translate([-foot_clr - foot_wall, -down, z0]) cube([foot_wall, down + foot_rail, dz]);
+    // Streben außen: in der Neigung der Wange, bündig mit ihrer Vorder- und Hinterkante
+    for (z = [z0, z0 + dz - foot_rib[2]]) {
+        yb = -(foot_gap + z*sin(foot_tilt))/cos(foot_tilt);   // Oberkante der Bodenplatte an dieser Stelle
+        k = foot_rib[0]/foot_rib[1];
+        translate([-foot_clr - foot_wall, 0, z]) linear_extrude(foot_rib[2])
+            polygon([[0.5, yb + foot_rib[1]], [0, yb + foot_rib[1]], [-foot_rib[0] - 6*k, yb - 6], [0.5, yb - 6]]);
+    }
     // Auflage unter der Gehäuse-Ecke, unten 45 Grad angeschrägt (druckt ohne Stützen)
     hull() {
         translate([-foot_clr - 0.01, -3, z0]) cube([foot_clr + 8, 3, dz]);
@@ -309,10 +317,6 @@ module foot() {
                         translate([-foot_clr - 1, -foot_gap - 20, -foot_clr - foot_back])
                             cube([L + 2*foot_clr + 2, foot_gap + 20 + foot_rail, foot_back]);
                     }
-                    // Rippen außen: versteifen gegen seitliches Kippen
-                    for (m = [0, 1], y = [-30, -14]) translate([m*L, 0, 0]) mirror([m, 0, 0])
-                        translate([-foot_clr - foot_wall + 0.5, y, top - 0.01]) rotate([90, 0, 0])
-                            linear_extrude(3) polygon([[0, 0], [-10, 0], [0, 28]]);
                 }
             }
             // Kabelklemme hinten: Zug am Kabel geht in den Fuß, nicht in die Buchse

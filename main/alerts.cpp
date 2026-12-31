@@ -1229,14 +1229,14 @@ struct active_t {
 active_t s_active[TF_MAX_NODES * 2];
 int s_active_n = 0;
 
-bool rule_applies(int r, uint8_t type)
+bool rule_applies(int r, uint8_t type, bool outdoor)
 {
     switch (r) {
     case R_HUM_HIGH:
     case R_HUM_LOW:
     case R_TEMP_HIGH:
     case R_TEMP_LOW:
-        return type == TF_TYPE_CLIMATE;
+        return type == TF_TYPE_CLIMATE && !outdoor; // draußen sind hohe Feuchte und Kälte normal
     case R_LEAK:
         return type == TF_TYPE_LEAK;
     case R_DOOR:
@@ -1284,7 +1284,7 @@ void evaluate(const cfg_t &c)
 
         for (int r = 0; r < R_COUNT; r++) {
             rstate_t &st = ns->r[r];
-            const bool applies = rule_applies(r, s.type);
+            const bool applies = rule_applies(r, s.type, s.outdoor);
             const bool want_mail = applies && c.mail[r] && sensor_mail;
             const bool want_act = applies && c.act[r] && sensor_act;
             if (st.act && !want_act) { // Aktion für diese Regel/diesen Sensor abgewählt

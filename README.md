@@ -19,6 +19,7 @@ Sensor ──Thread──► ESP32-H2 ──UART──► ESP32-S3 ──WLAN─
 | **TIMMERFLOTTE** | Temperatur, Luftfeuchte mit Komfort-Hinweis, Batterie |
 | **MYGGBETT** | Tür/Fenster offen oder geschlossen, seit wann |
 | **KLIPPBOK** | Trocken oder Wasser erkannt (Karte wird rot) |
+| **SwitchBot (Bluetooth)** | Thermometer für draußen: Outdoor Meter (W3400010), außerdem Meter, Meter Plus, Meter Pro. Ohne SwitchBot-Hub und ohne Kopplung, die Bridge hört die Rundsendungen mit. Als **Außensensor** geführte Geräte lösen keine Feuchte-/Temperaturmeldungen aus. |
 | **Verlauf** | Bis zu **16 Sensoren**. 24 h im 5-Minuten-Raster (~10 Tage gespeichert), Woche/Monat/Gesamt aus Stundenwerten (~7 Monate), CSV-Export. Alles im Flash, übersteht Updates und Stromausfall. |
 | **Online-Update** | Die Bridge sucht alle 12 Stunden auf GitHub nach einem neuen Release und zeigt „Update verfügbar“. Ein Klick lädt die Firmware per WLAN (HTTPS) und installiert sie – mit automatischer Rückkehr zur alten Version, falls die neue nicht startet. Manuelles Hochladen der .bin geht weiterhin. |
 | **Sensordetails** | Klick auf einen Sensor öffnet alle gesammelten Daten: großes Diagramm (Temperatur + Luftfeuchte, 24 h/7 Tage/30 Tage/Gesamt) mit Tooltip, Min/Max/Ø mit Uhrzeit, Zeit im Wohlfühlbereich, Werteliste, CSV. Tür/Wasser: Zeitleiste, Anzahl, Dauer, Ereignisliste (jede Änderung wird mit Uhrzeit im Flash gespeichert, ~3000 Ereignisse). |
@@ -53,6 +54,10 @@ S3 GPIO17 ← H2 TX, GPIO18 → H2 RX, GPIO7 = H2-Reset, GPIO8 = H2-Boot. Stromv
 **Sensor koppeln:** Die weiße LED im Batteriefach muss pulsieren. Sonst Systemtaste 10 s halten (Werksreset).
 Sensor beim Koppeln direkt neben die Bridge legen. Eine laufende Suche lässt sich abbrechen.
 
+**SwitchBot-Thermometer hinzufügen:** Sensortyp „SwitchBot“ wählen, **Suchen**, Namen eintragen, **Hinzufügen**.
+Die Bridge lauscht danach einmal pro Minute für höchstens 12 Sekunden. Nach 15 Minuten ohne Empfang gilt der Sensor als
+nicht erreichbar. Während ein IKEA-Sensor gekoppelt wird, pausiert der Empfang.
+
 ## Selbst bauen
 
 ESP-IDF **v5.4.5** + esp-matter **release/v1.4** (Linux/WSL). Nötige Korrekturen:
@@ -86,7 +91,8 @@ Die Oberfläche lässt sich ohne Hardware entwickeln: `python3 tools/mock_server
 
 `GET /api/state` · `GET /api/history?node=ID&range=day|week|month|year` · `GET /api/export.csv?node=ID` ·
 `POST /api/pair` `{"code","name","type":"climate|contact|leak"}` · `POST /api/pair/cancel` ·
-`POST /api/rename` · `POST /api/remove` · `GET/POST /api/alerts` · `POST /api/alerts/test` ·
+`GET /api/ble` · `POST /api/ble/search` `{"on"}` · `POST /api/ble/add` `{"mac","name","outdoor"}` ·
+`POST /api/outdoor` `{"node","outdoor"}` · `POST /api/rename` · `POST /api/remove` · `GET/POST /api/alerts` · `POST /api/alerts/test` ·
 `GET /api/version` · `POST /api/update` (Firmware-Binary) · `GET /api/auth` · `POST /api/password`
 
 ## Projektstruktur
@@ -95,6 +101,7 @@ Die Oberfläche lässt sich ohne Hardware entwickeln: `python3 tools/mock_server
 main/app_main.cpp        Start: OTBR, Matter-Controller, WLAN, NTP, Webserver
 main/thread_network.cpp  Thread-Netz anlegen/starten
 main/sensor_manager.cpp  Kopplung, Subscriptions, Sensortypen, Verlauf
+main/ble_sensors.cpp     SwitchBot-Thermometer per Bluetooth (Auswertung: switchbot.h)
 main/history_store.cpp   Ringpuffer im Flash
 main/alerts.cpp          Benachrichtigungen: Regeln, E-Mail (SMTP/TLS), Wordclock, HTTP-Aktionen
 main/web_auth.cpp        Passwortschutz + Konsolenbefehl webpass

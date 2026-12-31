@@ -6,6 +6,10 @@
  *   GET  /api/history?node=ID  24-h-Verlauf eines Sensors
  *   POST /api/pair             {"code":"MT:... oder 11-stellig","name":"Bad"}
  *   POST /api/pair/cancel      laufendes Pairing abbrechen
+ *   GET  /api/ble              gefundene Bluetooth-Thermometer (SwitchBot)
+ *   POST /api/ble/search       {"on":true|false} Suche starten/beenden
+ *   POST /api/ble/add          {"mac":"F9666B959CEA","name":"Balkon","outdoor":true}
+ *   POST /api/outdoor          {"node":"1001","outdoor":true} als Außensensor führen
  *   POST /api/rename           {"node":"1001","name":"Küche"}
  *   POST /api/remove           {"node":"1001"}
  *   GET  /api/history?node=ID&range=day|week|month|year
@@ -31,6 +35,7 @@ int8_t app_wifi_tx_qdbm();
 uint8_t app_brownout_streak();
 #include <nvs.h>
 #include <esp_wifi.h>
+#include "ble_sensors.h"
 #include "sensor_manager.h"
 #include "web_auth.h"
 #include "alerts.h"
@@ -322,6 +327,78 @@ static esp_err_t pair_cancel_post(httpd_req_t *req)
         return ESP_OK;
     }
     sensors_pair_cancel();
+    return send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t ble_get(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    char *json = ble_search_json();
+    esp_err_t r = send_json(req, "200 OK", json ? json : "{}");
+    cJSON_free(json);
+    return r;
+}
+
+static esp_err_t ble_search_post(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    cJSON *body = read_json_body(req);
+    const bool on = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(body, "on"));
+    cJSON_Delete(body);
+    if (!on) {
+        ble_search_stop();
+        return send_json(req, "200 OK", "{\"ok\":true}");
+    }
+    char err[120] = {0};
+    if (ble_search_start(err, sizeof(err)) != ESP_OK) {
+        return send_error(req, "409 Conflict", err);
+    }
+    return send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t ble_add_post(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    cJSON *body = read_json_body(req);
+    uint64_t mac = 0;
+    if (!body || !parse_node_id(json_str(body, "mac"), &mac) || mac >> 48) {
+        cJSON_Delete(body);
+        return send_error(req, "400 Bad Request", "Ungültige Anfrage");
+    }
+    const cJSON *out = cJSON_GetObjectItemCaseSensitive(body, "outdoor");
+    const int outdoor = cJSON_IsBool(out) ? (cJSON_IsTrue(out) ? 1 : 0) : -1;
+    char err[120] = {0};
+    esp_err_t res = ble_search_add(mac, json_str(body, "name"), outdoor, err, sizeof(err));
+    cJSON_Delete(body);
+    if (res != ESP_OK) {
+        return send_error(req, "400 Bad Request", err);
+    }
+    return send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t outdoor_post(httpd_req_t *req)
+{
+    if (!web_auth_check(req)) {
+        return ESP_OK;
+    }
+    cJSON *body = read_json_body(req);
+    uint64_t node_id = 0;
+    const cJSON *out = cJSON_GetObjectItemCaseSensitive(body, "outdoor");
+    if (!body || !parse_node_id(json_str(body, "node"), &node_id) || !cJSON_IsBool(out)) {
+        cJSON_Delete(body);
+        return send_error(req, "400 Bad Request", "Ungültige Anfrage");
+    }
+    esp_err_t res = sensors_set_outdoor(node_id, cJSON_IsTrue(out));
+    cJSON_Delete(body);
+    if (res != ESP_OK) {
+        return send_error(req, "404 Not Found", "Sensor unbekannt");
+    }
     return send_json(req, "200 OK", "{\"ok\":true}");
 }
 
@@ -719,6 +796,10 @@ esp_err_t web_server_start()
         {"/api/events", HTTP_GET, events_get, nullptr},
         {"/api/pair", HTTP_POST, pair_post, nullptr},
         {"/api/pair/cancel", HTTP_POST, pair_cancel_post, nullptr},
+        {"/api/ble", HTTP_GET, ble_get, nullptr},
+        {"/api/ble/search", HTTP_POST, ble_search_post, nullptr},
+        {"/api/ble/add", HTTP_POST, ble_add_post, nullptr},
+        {"/api/outdoor", HTTP_POST, outdoor_post, nullptr},
         {"/api/rename", HTTP_POST, rename_post, nullptr},
         {"/api/remove", HTTP_POST, remove_post, nullptr},
         {"/api/auth", HTTP_GET, auth_get, nullptr},

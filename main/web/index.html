@@ -130,6 +130,12 @@
   .msg { margin-top: 12px; font-size: 14px; display: none; align-items: center; gap: 10px; }
   .msg.show { display: flex; }
   .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
+  .ble-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+  .ble-row:first-child { margin-top: 12px; }
+  .ble-txt { flex: 1 1 260px; display: flex; flex-direction: column; gap: 2px; }
+  #bleBox .form { margin-top: 10px; align-items: center; }
+  #ptype { max-width: 100%; min-width: 0; }
+  #bleInfo { display: flex; align-items: center; gap: 8px; }
   .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent);
              border-radius: 50%; animation: spin 0.9s linear infinite; flex: none; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -228,20 +234,28 @@
 
   <section class="card add">
     <h2>Sensor hinzufügen</h2>
-    <p>Sensortyp wählen, Batterien einlegen (die weiße LED im Batteriefach pulsiert dann 15 Minuten) und den Code
+    <p id="helpIkea">Sensortyp wählen, Batterien einlegen (die weiße LED im Batteriefach pulsiert dann 15 Minuten) und den Code
        des Sensors eingeben – den 11-stelligen Zahlencode oder den QR-Inhalt (<code>MT:…</code>). War der Sensor schon
        irgendwo verbunden: Systemtaste im Batteriefach 10 Sekunden halten (Werksreset).</p>
+    <p id="helpBle" hidden>Batterien in das SwitchBot-Thermometer einlegen und auf „Suchen“ tippen. Ein Code ist nicht nötig.
+       Die Bridge hört nur mit, die SwitchBot-App funktioniert weiter. Leg den Sensor vor der Suche an seinen späteren Platz,
+       dann siehst du in der Liste, ob der Empfang dort reicht.</p>
     <form class="form" id="pairForm" autocomplete="off">
       <select id="ptype">
         <option value="climate">TIMMERFLOTTE – Temperatur/Feuchte</option>
         <option value="contact">MYGGBETT – Tür/Fenster</option>
         <option value="leak">KLIPPBOK – Wasser</option>
+        <option value="switchbot">SwitchBot – Thermometer (Bluetooth)</option>
       </select>
       <input id="code" placeholder="1234-567-8901 oder MT:Y.K90…" required>
       <input id="pname" placeholder="Name, z. B. Bad" maxlength="23">
       <button class="primary" id="pairBtn" type="submit">Verbinden</button>
       <button type="button" id="pairCancel" hidden>Abbrechen</button>
     </form>
+    <div id="bleBox" hidden>
+      <div class="form"><button class="primary" type="button" id="bleBtn">Suchen</button><span class="sub" id="bleInfo"></span></div>
+      <div id="bleList"></div>
+    </div>
     <div class="msg" id="pairMsg"><span class="spinner"></span><span></span></div>
   </section>
   <details class="card add" id="alertsBox">
@@ -462,8 +476,9 @@ function battery(b) {
 }
 
 /* Funkstärke am Thread-Empfänger der Bridge */
-function signal(r) {
+function signal(r, radio) {
   if (r == null) return null;
+  if (radio === "ble") return r >= -75 ? ["gut", "var(--ok)"] : r >= -88 ? ["mittel", "var(--warn)"] : ["schwach", "var(--bad)"];
   return r >= -70 ? ["gut", "var(--ok)"] : r >= -82 ? ["mittel", "var(--warn)"] : ["schwach", "var(--bad)"];
 }
 /* Taupunkt (Magnus-Formel) und relative Feuchte an einer kälteren Oberfläche */
@@ -533,7 +548,7 @@ function chartHtml(id) {
 function renderSensors(sensors) {
   if (!sensors.length) {
     grid.innerHTML = `<div class="card empty" style="grid-column:1/-1"><b>Noch kein Sensor verbunden</b>
-      Füge unten deinen ersten TIMMERFLOTTE hinzu.</div>`;
+      Füge unten deinen ersten Sensor hinzu.</div>`;
     return;
   }
   const ids = new Set(sensors.map(s => s.id));
@@ -553,6 +568,7 @@ function renderSensors(sensors) {
             <button class="icon" data-act="menu" aria-label="Menü">⋯</button>
             <div class="menu-pop">
               <button data-act="rename">Umbenennen</button>
+              <button data-act="outdoor" hidden></button>
               <button data-act="csv">Verlauf als CSV</button>
               <button data-act="remove" class="danger">Entfernen</button>
             </div>
@@ -576,7 +592,7 @@ function renderSensors(sensors) {
     const [cls, txt] = statusText[s.status] || statusText.offline;
     $(".sensor-name", card).textContent = s.name;
     $(".status .dot", card).className = "dot " + cls;
-    const sig = s.status === "active" ? signal(s.rssi) : null;
+    const sig = s.status === "active" ? signal(s.rssi, s.radio) : null;
     $(".st", card).textContent = txt + (sig ? " · Funk " + sig[0] : "");
     $(".status", card).title = sig ? `Funkstärke ${s.rssi} dBm` : "";
     card.classList.toggle("offline", s.status !== "active");
@@ -605,7 +621,10 @@ function renderSensors(sensors) {
     }
     $(".temp", card).innerHTML = s.temp == null ? "–" : fmt(s.temp) + "<sup>°C</sup>";
     $(".hum", card).innerHTML = (s.hum == null ? "–" : fmt(s.hum, 0) + " %") + "<small>Luftfeuchte</small>";
-    const c = comfort(s.hum);
+    const ob = card.querySelector('[data-act="outdoor"]');
+    ob.hidden = false;
+    ob.textContent = s.outdoor ? "Als Innensensor führen" : "Als Außensensor führen";
+    const c = s.outdoor ? ["Außensensor", "var(--muted)"] : comfort(s.hum);
     $(".cmf", card).innerHTML = c ? `<span class="comfort" style="--c:${c[1]}">${c[0]}</span>` : "";
     $(".chart", card).innerHTML = chartHtml(s.id);
   }
@@ -744,6 +763,7 @@ async function loadHistory(id) {
 /* ------------------------------------------------------------ Detailansicht */
 const TYPE_LABEL = { climate: "TIMMERFLOTTE · Temperatur und Luftfeuchte", contact: "MYGGBETT · Tür/Fenster",
                      leak: "KLIPPBOK · Wassermelder" };
+const typeLabel = s => s.radio === "ble" ? "SwitchBot · Temperatur und Luftfeuchte per Bluetooth" : TYPE_LABEL[s.type] || "";
 const detail = { id: null, range: "day", data: null, events: null, showList: false };
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const D_RANGES = [["day", "24 Stunden"], ["week", "7 Tage"], ["month", "30 Tage"], ["year", "Gesamt"]];
@@ -779,7 +799,7 @@ function renderDetailHead() {
   if (!s) return;
   $("#dName").textContent = s.name;
   const [, st] = statusText[s.status] || statusText.offline;
-  $("#dSub").textContent = `${TYPE_LABEL[s.type] || ""} · ${st} · Batterie ${battery(s.battery)} · letzte Meldung ${ago(s.age_s)}${s.rssi != null ? ` · Funk ${signal(s.rssi)[0]} (${s.rssi} dBm)` : ""} · ID ${s.id}`;
+  $("#dSub").textContent = `${typeLabel(s)} · ${st} · Batterie ${battery(s.battery)} · letzte Meldung ${ago(s.age_s)}${s.rssi != null ? ` · Funk ${signal(s.rssi, s.radio)[0]} (${s.rssi} dBm)` : ""} · ID ${s.id}`;
 }
 
 async function loadDetail() {
@@ -827,6 +847,8 @@ function statsOf(vals, start, step) {
 function climateHint(s) {
   const dp = dewPoint(s.temp, s.hum);
   if (dp == null) return "";
+  if (s.outdoor) return `<p class="sub" style="margin:0 0 10px">Taupunkt ${fmt(dp)} °C · Außensensor: Meldungen zu
+    Luftfeuchte und Temperatur sind hier aus, Batterie und „meldet sich nicht“ gelten weiter.</p>`;
   // Außenwände/Ecken sind im Winter oft rund 4 °C kälter als die Raumluft; ab ca. 80 % an der Oberfläche droht Schimmel
   const wall = humAt(s.temp, s.hum, s.temp - 4);
   const txt = wall >= 80 ? ["Schimmelgefahr an kalten Wänden – jetzt lüften", "var(--bad)"]
@@ -844,7 +866,7 @@ function renderClimateDetail(s) {
   const hv = d.h.filter(v => v != null);
   const share = f => hv.length ? Math.round(100 * hv.filter(f).length / hv.length) + " %" : "–";
   const hiLim = (alertCfg && alertCfg.hum_high) || 65;
-  const cmf = comfort(s.hum);
+  const cmf = s.outdoor ? null : comfort(s.hum);
   let html = `<div class="d-now">
       <div class="big" style="color:var(--warm)">${s.temp == null ? "–" : fmt(s.temp)}<small>°C</small></div>
       <div class="big" style="color:var(--cool)">${s.hum == null ? "–" : fmt(s.hum, 0)}<small>% Luftfeuchte</small></div>
@@ -864,8 +886,8 @@ function renderClimateDetail(s) {
         <div class="stat"><span>Luftfeuchte Ø</span><b>${fmt(H.avg, 0)} %</b></div>
         <div class="stat"><span>Tiefstwert · ${H.min != null ? fmtTime(H.tmin, withDate) : ""}</span><b>${fmt(H.min, 0)} %</b></div>
         <div class="stat"><span>Höchstwert · ${H.max != null ? fmtTime(H.tmax, withDate) : ""}</span><b>${fmt(H.max, 0)} %</b></div>
-        <div class="stat"><span>Zeit im Wohlfühlbereich (40–60 %)</span><b>${share(v => v >= 40 && v <= 60)}</b></div>
-        <div class="stat"><span>Zeit über ${fmt(hiLim, 0)} % (Schimmelgefahr)</span><b>${share(v => v > hiLim)}</b></div>
+        ${s.outdoor ? "" : `<div class="stat"><span>Zeit im Wohlfühlbereich (40–60 %)</span><b>${share(v => v >= 40 && v <= 60)}</b></div>
+        <div class="stat"><span>Zeit über ${fmt(hiLim, 0)} % (Schimmelgefahr)</span><b>${share(v => v > hiLim)}</b></div>`}
       </div>`;
     html += `<div class="d-actions"><button id="dToggle">${detail.showList ? "Werteliste ausblenden" : "Werteliste anzeigen"}</button>
       <button id="dCsv">Diese Ansicht als CSV</button><button id="dCsvAll">Alle Stundenwerte als CSV</button></div>`;
@@ -1089,6 +1111,9 @@ grid.addEventListener("click", async ev => {
     loadHistory(id);
   } else if (act === "csv") {
     location.href = "/api/export.csv?node=" + encodeURIComponent(id);
+  } else if (act === "outdoor") {
+    const s = sensorById(id);
+    try { await api("/api/outdoor", { node: id, outdoor: !(s && s.outdoor) }); refresh(); } catch (e) { alert(e.message); }
   } else if (act === "rename") {
     const name = prompt("Neuer Name:", $(".sensor-name", card).textContent);
     if (name && name.trim()) {
@@ -1097,7 +1122,8 @@ grid.addEventListener("click", async ev => {
     }
   } else if (act === "remove") {
     if (confirm("Sensor „" + $(".sensor-name", card).textContent + "“ entfernen?\n\n" +
-                "Um ihn später wieder zu verbinden, den Sensor auf Werkseinstellungen zurücksetzen.")) {
+                (isBleId(id) ? "Sein Verlauf wird gelöscht. Du kannst ihn jederzeit neu suchen."
+                  : "Um ihn später wieder zu verbinden, den Sensor auf Werkseinstellungen zurücksetzen."))) {
       try { await api("/api/remove", { node: id }); refresh(); } catch (e) { alert(e.message); }
     }
   }
@@ -1109,8 +1135,65 @@ $("#pairCancel").addEventListener("click", async () => {
   refresh();
 });
 
+/* ---- SwitchBot per Bluetooth ---- */
+let bleTimer = null;
+$("#ptype").addEventListener("change", () => {
+  const ble = $("#ptype").value === "switchbot";
+  $("#helpIkea").hidden = ble; $("#helpBle").hidden = !ble; $("#bleBox").hidden = !ble;
+  $("#code").hidden = ble; $("#code").required = !ble; $("#pname").hidden = ble; $("#pairBtn").hidden = ble;
+  if (!ble && bleTimer) { api("/api/ble/search", { on: false }).catch(() => {}); clearTimeout(bleTimer); bleTimer = null; }
+});
+
+function renderBle(d) {
+  const list = $("#bleList");
+  $("#bleBtn").disabled = d.searching;
+  $("#bleInfo").innerHTML = d.searching ? `<span class="spinner"></span> Suche läuft, noch ${Math.round(d.left_s)} s …`
+    : d.found.length ? "Suche beendet." : "Kein SwitchBot-Thermometer gefunden. Näher an die Bridge gehen und noch einmal suchen.";
+  for (const f of d.found) {
+    let row = list.querySelector(`[data-mac="${f.mac}"]`);
+    if (!row) {
+      row = document.createElement("form");
+      row.className = "ble-row"; row.dataset.mac = f.mac; row.autocomplete = "off";
+      row.innerHTML = `<div class="ble-txt"><b></b><span class="sub"></span></div>
+        <input maxlength="23" placeholder="Name, z. B. Balkon" aria-label="Name">
+        <label><input type="checkbox"> Außensensor</label><button class="primary" type="submit">Hinzufügen</button>`;
+      row.querySelector('[type="checkbox"]').checked = f.outdoor;
+      row.addEventListener("submit", async ev => {
+        ev.preventDefault();
+        const btn = row.querySelector("button");
+        btn.disabled = true;
+        try {
+          await api("/api/ble/add", { mac: f.mac, name: row.querySelector("input").value.trim(),
+                                      outdoor: row.querySelector('[type="checkbox"]').checked });
+          btn.textContent = "Hinzugefügt";
+          refresh();
+        } catch (e) { btn.disabled = false; $("#bleInfo").textContent = e.message; }
+      });
+      list.appendChild(row);
+    }
+    row.querySelector("b").textContent = f.model;
+    row.querySelector(".sub").textContent = `${fmt(f.temp)} °C · ${fmt(f.hum, 0)} % · Empfang ${signal(f.rssi, "ble")[0]} (${f.rssi} dBm)` +
+      (f.battery != null ? ` · Batterie ${f.battery} %` : "") + ` · ${f.mac.slice(-6)}`;
+    if (f.known) { const b = row.querySelector("button"); b.disabled = true; b.textContent = "Hinzugefügt"; }
+  }
+}
+async function pollBle() {
+  bleTimer = null;
+  try {
+    const d = await api("/api/ble");
+    renderBle(d);
+    if (d.searching && $("#ptype").value === "switchbot") bleTimer = setTimeout(pollBle, 2000);
+  } catch (e) { bleTimer = setTimeout(pollBle, 4000); }
+}
+$("#bleBtn").addEventListener("click", async () => {
+  $("#bleList").innerHTML = "";
+  try { await api("/api/ble/search", { on: true }); pollBle(); }
+  catch (e) { $("#bleInfo").textContent = e.message; }
+});
+
 $("#pairForm").addEventListener("submit", async ev => {
   ev.preventDefault();
+  if ($("#ptype").value === "switchbot") return;
   try {
     await api("/api/pair", { code: $("#code").value.trim(), name: $("#pname").value.trim(), type: $("#ptype").value });
     renderPairing({ state: "running", msg: "Suche Sensor per Bluetooth …" });
@@ -1161,6 +1244,7 @@ const AL_TEXT = ["host", "user", "from", "to", "hook_on", "hook_off", "wc_host",
 const AL_NUM = ["port", "hum_high", "hum_low", "temp_high", "temp_low", "delay_min", "batt_low", "offline_h",
                 "repeat_h", "door_min", "hook_repeat_min", "wc_passes"];
 const AL_BOOL = ["enabled", "clear_mail", "wc_on", "wc_word"].concat(RK.map(k => k + "_mail"), RK.map(k => k + "_act"));
+const isBleId = id => id.length === 14 && id.startsWith("B1");
 const TYPE_NAME = { climate: "TIMMERFLOTTE", leak: "KLIPPBOK", contact: "MYGGBETT" };
 let alSensorIds = [];
 let wcIds = [];
@@ -1181,7 +1265,7 @@ function renderWcTexts(c, fill) {
     tr.dataset.id = sn.id;
     const td0 = document.createElement("td");
     const small = document.createElement("small");
-    small.textContent = TYPE_NAME[sn.type] || "";
+    small.textContent = isBleId(sn.id) ? "SwitchBot" : TYPE_NAME[sn.type] || "";
     td0.append(sn.name + " ", small);
     tr.append(td0);
     for (const k of ["on", "off"]) {
@@ -1254,7 +1338,7 @@ function renderAlSensors(c) {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td></td><td><input type="checkbox" data-ch="mail"></td><td><input type="checkbox" data-ch="act"></td>`;
     const small = document.createElement("small");
-    small.textContent = TYPE_NAME[sn.type] || "";
+    small.textContent = isBleId(sn.id) ? "SwitchBot" : TYPE_NAME[sn.type] || "";
     tr.firstChild.append(sn.name + " ", small);
     tr.dataset.id = sn.id;
     $('[data-ch="mail"]', tr).checked = !(c.nomail || []).includes(sn.id);

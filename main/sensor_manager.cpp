@@ -3,12 +3,14 @@
  *
  * - Pairing (Commissioning) neuer Sensoren per BLE ins eigene Thread-Netz
  * - Subscriptions auf Temperatur (0x0402), Luftfeuchte (0x0405), Batterie (0x002F/0x000C)
+ * - SwitchBot-Thermometer per Bluetooth (ble_sensors.cpp liefert die Werte)
  * - Messwerte + 24-h-Verlauf im RAM, Sensorliste (ID + Name) im NVS
  *
  * Threading: Alles, was den Matter-Stack anfasst, läuft per ScheduleWork() im CHIP-Task.
  * Die Sensortabelle ist zusätzlich per Mutex geschützt, weil der Webserver sie liest.
  */
 #include "sensor_manager.h"
+#include "ble_sensors.h"
 
 #include <algorithm>
 #include <esp_attr.h>
@@ -59,6 +61,10 @@ constexpr int64_t kSecond = 1000000LL;
 constexpr int64_t kRetryIdle = 60 * kSecond;          // erneut versuchen nach Fehlschlag
 constexpr int64_t kConnectTimeout = 300 * kSecond;    // CASE-Aufbau hängt
 constexpr int64_t kPairingTimeout = 330 * kSecond;    // Commissioning-Default ist 300 s
+constexpr int64_t kBleOffline = 900 * kSecond;        // Bluetooth-Sensor 15 min nicht gehört
+constexpr int64_t kBleFirstWait = 300 * kSecond;      // nach dem Start so lange „verbinde …“
+constexpr uint64_t kBlePrefix = 0xB1ULL << 48;        // Kennung: B1 + MAC-Adresse
+constexpr uint8_t kFlagOutdoor = 0x01;
 constexpr int16_t kInvalidTemp = INT16_MIN;
 constexpr uint16_t kInvalidHum = 0xFFFF;
 
@@ -79,6 +85,8 @@ struct node_t {
     int64_t last_update_us; // 0 = noch nie
 
     uint8_t type;           // tf_type_t
+    bool outdoor;           // Außensensor
+    int64_t batt_us;        // letzter Batteriestand (nur Bluetooth)
     bool bool_valid, bool_state;
     int64_t bool_change_us; // letzte Zustandsänderung
     uint32_t ev_last;       // Unix-Zeit des letzten gespeicherten Ereignisses
@@ -171,8 +179,13 @@ void copy_name(char *dst, const char *src)
     memcpy(dst, src, l);
 }
 
-int64_t stale_after_us()
+bool is_ble(uint64_t node_id) { return (node_id >> 48) == (kBlePrefix >> 48); }
+
+int64_t stale_after_us(const node_t &n)
 {
+    if (is_ble(n.node_id)) {
+        return kBleOffline;
+    }
     int64_t v = 3LL * CONFIG_TF_SUB_MAX_INTERVAL * kSecond;
     return v > 7200 * kSecond ? v : 7200 * kSecond;
 }
@@ -212,12 +225,21 @@ void save_nodes_locked()
             if (n.used) types[i++] = n.type;
         }
     }
+    uint8_t flags[TF_MAX_NODES] = {0};
+    {
+        size_t i = 0;
+        for (auto &n : s_nodes) {
+            if (n.used) flags[i++] = n.outdoor ? kFlagOutdoor : 0;
+        }
+    }
     if (count > 0) {
+        nvs_set_blob(h, "flags", flags, count);
         nvs_set_blob(h, "nodes", entries, count * sizeof(persist_entry_t));
         nvs_set_blob(h, "types", types, count);
     } else {
         nvs_erase_key(h, "nodes");
         nvs_erase_key(h, "types");
+        nvs_erase_key(h, "flags");
     }
     nvs_set_u64(h, "next_id", s_next_node_id);
     nvs_commit(h);
@@ -234,6 +256,9 @@ void load_nodes()
     uint8_t types[TF_MAX_NODES] = {0};
     size_t tsize = sizeof(types);
     nvs_get_blob(h, "types", types, &tsize); // fehlt bei älteren Versionen -> alles Klimasensoren
+    uint8_t flags[TF_MAX_NODES] = {0};
+    size_t fsize = sizeof(flags);
+    nvs_get_blob(h, "flags", flags, &fsize); // fehlt vor v1.10.0 -> alles Innensensoren
     size_t size = sizeof(entries);
     if (nvs_get_blob(h, "nodes", entries, &size) == ESP_OK) {
         size_t count = size / sizeof(persist_entry_t);
@@ -244,7 +269,8 @@ void load_nodes()
             memcpy(n.name, entries[i].name, TF_NAME_LEN);
             n.name[TF_NAME_LEN - 1] = 0;
             n.type = i < tsize ? types[i] : static_cast<uint8_t>(TF_TYPE_CLIMATE);
-            n.sub = SUB_IDLE;
+            n.outdoor = (flags[i] & kFlagOutdoor) != 0;
+            n.sub = is_ble(n.node_id) ? SUB_CONNECTING : SUB_IDLE;
             ESP_LOGI(TAG, "Gespeicherter Sensor: 0x%" PRIX64 " (%s)", n.node_id, n.name);
         }
     }
@@ -428,7 +454,7 @@ void update_signal()
     int n = 0;
     lock();
     for (auto &s : s_nodes) {
-        if (s.used && s.sub == SUB_ACTIVE) ids[n++] = s.node_id;
+        if (s.used && s.sub == SUB_ACTIVE && !is_ble(s.node_id)) ids[n++] = s.node_id;
     }
     unlock();
     for (int i = 0; i < n; i++) {
@@ -474,6 +500,15 @@ void watchdog_work(intptr_t)
         if (!n.used) {
             continue;
         }
+        if (is_ble(n.node_id)) { // sendet von selbst, kein Abo: nur den Empfang überwachen
+            if ((n.sub == SUB_ACTIVE && now - n.last_update_us > kBleOffline) ||
+                (n.sub == SUB_CONNECTING && now - n.sub_since_us > kBleFirstWait)) {
+                ESP_LOGW(TAG, "%s: per Bluetooth nicht mehr zu hören", n.name);
+                n.lost_us = n.last_update_us ? n.last_update_us : n.sub_since_us;
+                n.sub = SUB_IDLE;
+            }
+            continue;
+        }
         bool start = false, rs = false;
         switch (n.sub) {
         case SUB_IDLE:
@@ -483,7 +518,7 @@ void watchdog_work(intptr_t)
             start = rs = (now - n.sub_since_us > kConnectTimeout);
             break;
         case SUB_ACTIVE:
-            start = rs = (n.last_update_us != 0 && now - n.last_update_us > stale_after_us());
+            start = rs = (n.last_update_us != 0 && now - n.last_update_us > stale_after_us(n));
             break;
         }
         if (start) {
@@ -547,7 +582,7 @@ void history_timer_cb(void *)
         if (!n.used) {
             continue;
         }
-        const bool fresh = n.last_update_us != 0 && now - n.last_update_us < stale_after_us();
+        const bool fresh = n.last_update_us != 0 && now - n.last_update_us < stale_after_us(n);
         n.hist_t[n.hist_head] = (fresh && n.temp_valid) ? n.temp : kInvalidTemp;
         n.hist_h[n.hist_head] = (fresh && n.hum_valid) ? n.hum : kInvalidHum;
         n.hist_head = (n.hist_head + 1) % TF_HISTORY_LEN;
@@ -699,6 +734,7 @@ void pair_work(intptr_t)
         unlock();
         return;
     }
+    ble_sensors_yield(); // Matter braucht Bluetooth jetzt selbst
     ESP_LOGI(TAG, "Starte Pairing für Node 0x%" PRIX64, node_id);
     if (pairing_code_thread(node_id, code, s_dataset, static_cast<uint8_t>(len)) != ESP_OK) {
         lock();
@@ -883,9 +919,127 @@ esp_err_t sensors_remove(uint64_t node_id)
     job.forget = true;
     job.node_id = node_id;
     xQueueSend(s_hist_queue, &job, 0);
+    if (is_ble(node_id)) {
+        return ESP_OK; // keine Matter-Verbindung vorhanden
+    }
     // Eigene Node-IDs beginnen bei 0x1001 und passen in 32 Bit.
     chip::DeviceLayer::PlatformMgr().ScheduleWork(remove_work, static_cast<intptr_t>(static_cast<uint32_t>(node_id)));
     return ESP_OK;
+}
+
+esp_err_t sensors_set_outdoor(uint64_t node_id, bool outdoor)
+{
+    lock();
+    node_t *n = find_node_locked(node_id);
+    if (n && n->type != TF_TYPE_CLIMATE) {
+        n = nullptr;
+    }
+    if (n && n->outdoor != outdoor) {
+        n->outdoor = outdoor;
+        save_nodes_locked();
+    }
+    unlock();
+    return n ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+/* ------------------------------------------------- Bluetooth-Sensoren */
+
+esp_err_t sensors_ble_add(uint64_t mac, const char *name, bool outdoor, char *err_msg, size_t err_len)
+{
+    const uint64_t id = kBlePrefix | mac;
+    lock();
+    node_t *slot = nullptr;
+    int used = 0;
+    for (auto &n : s_nodes) {
+        if (n.used) {
+            used++;
+        } else if (!slot) {
+            slot = &n;
+        }
+    }
+    if (find_node_locked(id)) {
+        unlock();
+        snprintf(err_msg, err_len, "Dieser Sensor ist schon eingetragen.");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!slot || (s_pair.state == PAIR_RUNNING && used + 1 >= TF_MAX_NODES)) {
+        unlock();
+        snprintf(err_msg, err_len, "Maximal %d Sensoren möglich.", TF_MAX_NODES);
+        return ESP_ERR_NO_MEM;
+    }
+    memset(slot, 0, sizeof(*slot));
+    slot->node_id = id;
+    slot->type = TF_TYPE_CLIMATE;
+    slot->outdoor = outdoor;
+    slot->sub = SUB_CONNECTING;
+    slot->sub_since_us = slot->lost_us = esp_timer_get_time();
+    if (name && name[0]) {
+        copy_name(slot->name, name);
+    } else {
+        copy_name(slot->name, outdoor ? "Außen" : "SwitchBot");
+    }
+    slot->used = true;
+    save_nodes_locked();
+    unlock();
+    return ESP_OK;
+}
+
+bool sensors_ble_known(uint64_t mac)
+{
+    lock();
+    const bool known = find_node_locked(kBlePrefix | mac) != nullptr;
+    unlock();
+    return known;
+}
+
+void sensors_ble_report(uint64_t mac, bool has_values, int16_t temp, uint16_t hum, int8_t battery, int8_t rssi)
+{
+    const int64_t now = esp_timer_get_time();
+    lock();
+    node_t *n = find_node_locked(kBlePrefix | mac);
+    if (n) {
+        if (battery >= 0) {
+            n->batt = static_cast<uint8_t>(battery * 2);
+            n->batt_valid = true;
+            n->batt_us = now;
+        }
+        if (rssi != 0) {
+            // glätten, einzelne Pakete schwanken stark
+            n->rssi = n->rssi && n->sub == SUB_ACTIVE ? static_cast<int8_t>((3 * n->rssi + rssi) / 4) : rssi;
+        }
+        if (has_values) {
+            n->temp = temp;
+            n->hum = hum;
+            n->temp_valid = n->hum_valid = true;
+            n->last_update_us = now;
+            n->sub = SUB_ACTIVE;
+        }
+    }
+    unlock();
+}
+
+void sensors_ble_pending(int64_t since_us, int *total, int *missing, int *no_battery)
+{
+    const int64_t now = esp_timer_get_time();
+    *total = *missing = *no_battery = 0;
+    lock();
+    for (auto &n : s_nodes) {
+        if (!n.used || !is_ble(n.node_id)) {
+            continue;
+        }
+        (*total)++;
+        *missing += n.last_update_us < since_us ? 1 : 0;
+        *no_battery += (n.batt_us == 0 || now - n.batt_us > 3600 * kSecond) ? 1 : 0;
+    }
+    unlock();
+}
+
+bool sensors_pairing_busy()
+{
+    lock();
+    const bool busy = s_pair.state == PAIR_RUNNING;
+    unlock();
+    return busy;
 }
 
 char *sensors_state_json()
@@ -922,6 +1076,8 @@ char *sensors_state_json()
         snprintf(id, sizeof(id), "%" PRIX64, n.node_id);
         cJSON_AddStringToObject(o, "id", id);
         cJSON_AddStringToObject(o, "name", n.name);
+        cJSON_AddStringToObject(o, "radio", is_ble(n.node_id) ? "ble" : "thread");
+        cJSON_AddBoolToObject(o, "outdoor", n.outdoor);
         add_nullable_number(o, "temp", n.temp_valid, n.temp / 100.0);
         add_nullable_number(o, "hum", n.hum_valid, n.hum / 100.0);
         add_nullable_number(o, "battery", n.batt_valid, n.batt / 2.0);
@@ -929,7 +1085,7 @@ char *sensors_state_json()
                             static_cast<double>((now - n.last_update_us) / kSecond));
         add_nullable_number(o, "rssi", n.rssi != 0 && n.sub == SUB_ACTIVE, n.rssi);
         const char *status = "offline";
-        if (n.sub == SUB_ACTIVE && now - n.last_update_us < stale_after_us()) {
+        if (n.sub == SUB_ACTIVE && now - n.last_update_us < stale_after_us(n)) {
             status = "active";
         } else if (n.sub == SUB_CONNECTING) {
             status = "connecting";
@@ -1167,7 +1323,7 @@ int sensors_snapshot(tf_snapshot_t *out, int max)
         memset(&o, 0, sizeof(o));
         o.node_id = n.node_id;
         memcpy(o.name, n.name, TF_NAME_LEN);
-        const bool fresh = n.last_update_us != 0 && now - n.last_update_us < stale_after_us();
+        const bool fresh = n.last_update_us != 0 && now - n.last_update_us < stale_after_us(n);
         o.temp_valid = fresh && n.temp_valid;
         o.hum_valid = fresh && n.hum_valid;
         o.batt_valid = n.batt_valid;
@@ -1177,6 +1333,7 @@ int sensors_snapshot(tf_snapshot_t *out, int max)
         o.age_s = n.last_update_us ? (now - n.last_update_us) / kSecond : -1;
         o.offline_s = n.sub == SUB_ACTIVE ? 0 : (now - n.lost_us) / kSecond;
         o.type = n.type;
+        o.outdoor = n.outdoor;
         o.bool_valid = n.bool_valid;
         o.bool_state = n.bool_state;
         o.bool_age_s = n.bool_valid ? (now - n.bool_change_us) / kSecond : -1;

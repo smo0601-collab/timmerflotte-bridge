@@ -57,6 +57,11 @@ sensors = {
     "1003": {"name": "Balkontür", "type": "contact", "state": False, "battery": 80.0, "online": True},
     "1004": {"name": "Waschmaschine", "type": "leak", "state": False, "battery": 95.0, "online": True},
 }
+ble = {"until": 0, "start": 0}
+BLE_DEVICES = [
+    {"mac": "F9666B959CEA", "model": "SwitchBot Outdoor Meter", "temp": -3.4, "hum": 91, "battery": 100, "rssi": -79, "outdoor": True, "after": 3},
+    {"mac": "DCF87006AD23", "model": "SwitchBot Meter Plus", "temp": 22.6, "hum": 41, "battery": None, "rssi": -58, "outdoor": False, "after": 7},
+]
 pairing = {"state": "idle", "msg": "", "until": 0, "name": "", "ok": True}
 next_id = 0x1003
 auth = {"set": False}
@@ -106,7 +111,7 @@ def state():
 
 def sensor_json(sid, s, now):
     t = s.get("type", "climate")
-    o = {"id": sid, "name": s["name"], "type": t, "battery": s["battery"], "rssi": {"1001": -61, "1002": -78, "1003": -88}.get(sid), "age_s": random.randint(5, 200),
+    o = {"id": sid, "name": s["name"], "type": t, "radio": s.get("radio", "thread"), "outdoor": s.get("outdoor", False), "battery": s["battery"], "rssi": {"1001": -61, "1002": -78, "1003": -88}.get(sid, s.get("rssi")), "age_s": random.randint(5, 200),
          "status": "active" if s["online"] else "offline", "temp": None, "hum": None, "state": None}
     if t == "climate":
         o["temp"] = value(s, "t", now)
@@ -119,6 +124,8 @@ def sensor_json(sid, s, now):
 
 def history(sid, rng="day"):
     s = sensors[sid]
+    if "base_t" not in s:  # Tür-/Wassersensor
+        return {"interval_s": 300, "t": [], "h": []}
     now = time.time()
     n, step = {"day": (288, 300), "week": (168, 3600), "month": (720, 3600), "year": (366, 86400)}.get(rng, (288, 300))
     t, h = [], []
@@ -145,6 +152,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/state":
             self.send(200, state())
+        elif url.path == "/api/ble":
+            now = time.time()
+            self.send(200, {"searching": now < ble["until"], "left_s": max(0, ble["until"] - now),
+                            "found": [dict({k: v for k, v in d.items() if k != "after"}, known="B1" + d["mac"] in sensors)
+                                      for d in BLE_DEVICES if ble["start"] and now - ble["start"] > d["after"]]})
         elif url.path == "/api/order":
             self.send(200, ui_order)
         elif url.path == "/api/online":
@@ -206,6 +218,18 @@ class Handler(BaseHTTPRequestHandler):
             alerts.update(body)
             alerts["pass_set"] = alerts["pass_set"] or bool(pw)
             return self.send(200, {"ok": True})
+        if path == "/api/ble/search":
+            now = time.time()
+            ble.update(start=now, until=now + 20) if body.get("on", True) else ble.update(until=0)
+            return self.send(200, {"ok": True})
+        if path == "/api/ble/add":
+            d = next((d for d in BLE_DEVICES if d["mac"] == body.get("mac")), None)
+            if not d:
+                return self.send(400, {"ok": False, "error": "Sensor nicht in der Liste. Bitte erneut suchen."})
+            sensors["B1" + d["mac"]] = {"name": body.get("name") or "Außen", "base_t": d["temp"], "base_h": d["hum"],
+                                        "battery": d["battery"], "online": True, "radio": "ble", "rssi": d["rssi"],
+                                        "outdoor": body.get("outdoor", d["outdoor"])}
+            return self.send(200, {"ok": True})
         if path == "/api/order":
             ui_order.update(sort=body.get("sort", "manual"), order=body.get("order", []))
             return self.send(200, ui_order)
@@ -252,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {"ok": False, "error": "Sensor unbekannt"})
         if path == "/api/rename":
             sensors[sid]["name"] = body.get("name", sensors[sid]["name"])[:23]
+        elif path == "/api/outdoor":
+            sensors[sid]["outdoor"] = bool(body.get("outdoor"))
         elif path == "/api/remove":
             del sensors[sid]
         else:

@@ -42,6 +42,7 @@
 #include "alerts.h"
 #include "online_update.h"
 #include <driver/usb_serial_jtag.h>
+#include "ble_sensors.h"
 #include "boot_log.h"
 #include "sensor_manager.h"
 #include "thread_network.h"
@@ -331,6 +332,8 @@ extern "C" void app_main()
     esp_matter::controller::matter_controller_client::get_instance().setup_commissioner();
     esp_matter::lock::chip_stack_unlock();
 #endif
+
+    ble_sensors_init(); // SwitchBot-Thermometer
 
     apply_wifi_from_kconfig();
 

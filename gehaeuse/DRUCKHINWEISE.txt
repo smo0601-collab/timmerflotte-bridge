@@ -1,4 +1,4 @@
-TIMMERFLOTTE-Bridge Gehaeuse v5.2 – Wandmontage mit EINER Schraube
+TIMMERFLOTTE-Bridge Gehaeuse v5.3 – Wandmontage mit EINER Schraube oder Standfuss
 Platine gemessen: 51,5 x 51 mm, Antennen 6,3 mm (S3) / 5,3 mm (H2)
 Aussenmasse ca. 67 x 55 x 22 mm, USB-Kabel nach unten
 
@@ -6,6 +6,7 @@ DATEIEN
   base.stl          Unterteil fuer die Wand (Schluesselloch in der Rueckseite)
   base_skadis.stl   Unterteil mit IKEA-SKADIS-Haken (statt base.stl)
   lid.stl           Deckel (fuer beide Unterteile)
+  standfuss.stl     Standfuss fuer den Tisch (nur mit base.stl, nicht mit SKADIS)
   testframe.stl     10-Minuten-Passprobe fuer die Platine
   bohrschablone.pdf Bohrschablone 1:1 (A4, mit 100 % drucken)
 
@@ -22,6 +23,15 @@ WANDMONTAGE (eine Schraube, Gehaeuse bleibt zu)
   und im Deckel – warme Luft
   zieht nach oben ab. Mindestens 2 cm nach oben frei lassen.
 
+STANDFUSS (Gehaeuse bleibt unveraendert)
+  1. USB-Kabel durch die Oeffnung in der Rueckwand fuehren und an USB2 anstecken.
+  2. Gehaeuse von oben in den Fuss schieben, bis es unten aufsitzt.
+  3. Kabel hinten von oben in die Klemme druecken (Kabel bis ca. 4 mm).
+  4. Optional: 4 Gummi-Klebepunkte (10 mm) in die Mulden an der Unterseite.
+  Unter dem Gehaeuse sind 42 mm Platz fuer den Stecker. Laenger/kuerzer:
+  foot_gap in der .scad-Datei aendern. Sitzt es zu stramm: foot_clr = 0.5.
+  Grundflaeche 100 x 88 mm, Hoehe mit Gehaeuse ca. 105 mm.
+
 SCHRAUBEN DECKEL: 4 x M3 x 10 mm Zylinderkopf (M3 x 12 geht auch).
   Sie schneiden ihr Gewinde selbst in die 2,6-mm-Kernloecher:
   beim ersten Eindrehen langsam und gerade, nicht ueberdrehen.
@@ -33,5 +43,6 @@ DRUCK (schnell, ohne Stuetzen):
   base.stl        – liegt richtig (Rueckseite auf dem Bett)
   base_skadis.stl – liegt richtig (Oberseite auf dem Bett)
   lid.stl         – Aussenseite nach unten
+  standfuss.stl   – liegt richtig (Bodenplatte auf dem Bett)
   0,28 mm Schicht, 4 Waende, 3 Schichten oben/unten, 10 % Infill
   Dunkles, undurchsichtiges Filament (sonst scheint die LED durch).

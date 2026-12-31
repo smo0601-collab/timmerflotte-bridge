@@ -15,7 +15,9 @@
 //  Koordinaten "Board-Rahmen": Ursprung = Platinenecke unten links, wenn die
 //  Platine so liegt wie auf dem Foto (USB-Buchsen rechts, H2 oben links).
 //
-//  part = "base" | "lid" | "preview" | "testframe" | "back"
+//  - Standfuß (part = "foot"): Das Wand-Gehäuse wird unverändert von oben eingeschoben
+//
+//  part = "base" | "lid" | "foot" | "stand" | "preview" | "testframe" | "back"
 // ============================================================================
 
 part = "preview";
@@ -83,6 +85,19 @@ hook_w = 4.4;
 hook_stem_h = 4.5;
 hook_lip_len = 9.5;
 hook_lip_t = 2.2;
+
+/* [Standfuß] nur für mount = "wall" */
+foot_gap = 42;         // Platz unter dem Gehäuse für USB-Stecker + Kabelbogen (Winkelstecker: 22 genügt)
+foot_tilt = 12;        // Neigung nach hinten
+foot_wall = 4;         // Seitenwangen
+foot_back = 3.2;       // Rückwand
+foot_rail = 25;        // so hoch umfasst der Fuß das Gehäuse (endet unter den Antennen)
+foot_clr = 0.35;       // Spiel zum Gehäuse
+foot_lip = 1.6;        // vordere Haltekante, passt neben die Schraubenköpfe
+foot_plate = [100, 88, 4];   // Bodenplatte: Breite, Tiefe, Dicke
+foot_front = 48;       // Bodenplatte reicht so weit vor die Gehäuse-Unterkante
+foot_pad_d = 10.6;     // Mulden für Gummifüße (Klebepunkte 10 mm)
+cable_d = 4.4;         // Kabelklemme hinten
 
 /* [Lüftung] */
 vent_w = 2.0;
@@ -255,6 +270,75 @@ module pcb_dummy() {
     }
 }
 
+// ------------------------------------------------------------- Standfuß
+case_d = back_t + H + lid_t;     // Gehäusetiefe mit Deckel
+
+// Gehäuse-Rahmen (x Breite, y Höhe, z nach vorn) -> stehend, nach hinten geneigt
+module stand_pose() { translate([0, 0, foot_plate[2] + foot_gap]) rotate([90 - foot_tilt, 0, 0]) children(); }
+
+module foot_half() {             // linke Wange, im Gehäuse-Rahmen
+    z0 = -foot_clr - foot_back;
+    dz = case_d + 2*foot_clr + foot_back + 2.4;
+    down = foot_gap + 20;
+    // Wange
+    translate([-foot_clr - foot_wall, -down, z0]) cube([foot_wall, down + foot_rail, dz]);
+    // Auflage unter der Gehäuse-Ecke, unten 45 Grad angeschrägt (druckt ohne Stützen)
+    hull() {
+        translate([-foot_clr - 0.01, -3, z0]) cube([foot_clr + 8, 3, dz]);
+        translate([-foot_clr - 0.01, -12, z0]) cube([0.01, 12, dz]);
+    }
+    // vordere Haltekante
+    translate([-foot_clr - 0.01, -0.01, case_d + foot_clr]) cube([foot_clr + foot_lip, foot_rail, 2.4]);
+}
+
+module rounded_plate(s, r) { linear_extrude(s[2]) offset(r) offset(-r) square([s[0], s[1]]); }
+
+module foot() {
+    px = (L - foot_plate[0])/2;
+    top = foot_plate[2];
+    difference() {
+        union() {
+            translate([px, -foot_front, 0]) rounded_plate(foot_plate, 10);
+            intersection() {
+                translate([-50, -100, 0.5]) cube([L + 100, 200, 200]);
+                union() {
+                    stand_pose() {
+                        foot_half();
+                        translate([L, 0, 0]) mirror([1, 0, 0]) foot_half();
+                        // Rückwand
+                        translate([-foot_clr - 1, -foot_gap - 20, -foot_clr - foot_back])
+                            cube([L + 2*foot_clr + 2, foot_gap + 20 + foot_rail, foot_back]);
+                    }
+                    // Rippen außen: versteifen gegen seitliches Kippen
+                    for (m = [0, 1], y = [-30, -14]) translate([m*L, 0, 0]) mirror([m, 0, 0])
+                        translate([-foot_clr - foot_wall + 0.5, y, top - 0.01]) rotate([90, 0, 0])
+                            linear_extrude(3) polygon([[0, 0], [-10, 0], [0, 28]]);
+                }
+            }
+            // Kabelklemme hinten: Zug am Kabel geht in den Fuß, nicht in die Buchse
+            translate([L/2 - 8, foot_plate[1] - foot_front - 12, top - 0.01]) cube([16, 7, 9]);
+        }
+        // Kabeldurchlass in der Rückwand (Spitzdach, ohne Stützen druckbar)
+        translate([L/2, -20, top]) rotate([90, 0, 180]) linear_extrude(35)
+            polygon([[-17, 0], [17, 0], [17, 20], [2, 35], [-2, 35], [-17, 20]]);
+        // Klemmnut
+        translate([L/2, 0, top + 1 + cable_d/2]) rotate([-90, 0, 0]) cylinder(d = cable_d, h = 60);
+        translate([L/2 - cable_d*0.41, 20, top + 1 + cable_d/2]) cube([cable_d*0.82, 40, 20]);
+        // Mulden für Gummifüße
+        for (x = [px + 11, px + foot_plate[0] - 11], y = [-foot_front + 11, foot_plate[1] - foot_front - 11])
+            translate([x, y, -1]) cylinder(d = foot_pad_d, h = 2);
+    }
+}
+
+// Gehäuse mit Deckel und Schraubenköpfen (M3 Zylinderkopf)
+module closed_case() {
+    base_final();
+    translate([0, 0, back_t]) {
+        lid_assembled();
+        to_case() for (b = bosses) translate([b[0], (b[1] + b[2])/2, H + lid_t - 0.01]) cylinder(d = 5.5, h = 3);
+    }
+}
+
 // ---------------------------------------------------------------- Ausgabe
 module base_final() { difference() { base(); wall_cut(); } }
 
@@ -263,6 +347,13 @@ if (part == "base") {
     else translate([0, 0, W]) rotate([-90, 0, 0]) base_final();     // auf der Oberseite stehend (Haken)
 } else if (part == "lid") {
     lid_print();
+} else if (part == "foot") {
+    foot();
+} else if (part == "closed") {
+    stand_pose() closed_case();
+} else if (part == "stand") {
+    color("Orange") foot();
+    color("SteelBlue") stand_pose() closed_case();
 } else if (part == "testframe") {
     // 10-Minuten-Passprobe: Boden + niedriger Rahmen, Platine einlegen
     intersection() { base_box(); translate([-1, -1, 0]) cube([L + 2, W + 2, floor_t + 3]); }
